@@ -1,0 +1,75 @@
+import { ApiProperty } from '@nestjs/swagger';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+
+export class MenuItemDto {
+  @ApiProperty() @IsString() @Length(2, 120) name!: string;
+  @ApiProperty({ example: 85 }) @IsNumber() @Min(0) price!: number;
+  @ApiProperty({ example: 'Mains' }) @IsString() @Length(2, 60) category!: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() desc?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isAvailable?: boolean;
+}
+
+export class OfferDto {
+  @ApiProperty() @IsString() @Length(2, 120) name!: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() description?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
+  @ApiProperty() @IsNumber() @Min(0) originalPrice!: number;
+  @ApiProperty() @IsNumber() @Min(0) discountedPrice!: number;
+  @ApiProperty({ required: false, type: [String] }) @IsOptional() items?: string[];
+  @ApiProperty({ required: false }) @IsOptional() @IsObject() options?: Record<string, unknown>;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+export class CreateRestaurantDto {
+  @ApiProperty() @IsString() @Length(2, 120) name!: string;
+  @ApiProperty() @IsString() @Length(2, 60) cuisine!: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() description?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() area?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() lat?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() lng?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) minOrder?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) deliveryFee?: number;
+}
+
+export class UpdateRestaurantDto {
+  @ApiProperty({ required: false }) @IsOptional() @IsString() name?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() description?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isOpen?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) minOrder?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) deliveryFee?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) deliveryTimeMin?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) deliveryTimeMax?: number;
+}
+
+export class AssignOwnerDto {
+  @ApiProperty({ required: false }) @IsOptional() @IsString() ownerId?: string;
+  @ApiProperty({ required: false, example: 'owner@mazboot.local' }) @IsOptional() @IsString() email?: string;
+}
+
+export class SetUserStatusDto {
+  @ApiProperty({ enum: ['ACTIVE', 'PENDING_APPROVAL', 'SUSPENDED'] })
+  @IsEnum(['ACTIVE', 'PENDING_APPROVAL', 'SUSPENDED'])
+  status!: 'ACTIVE' | 'PENDING_APPROVAL' | 'SUSPENDED';
+}
+
+export class SetRestaurantStatusDto {
+  @ApiProperty({ enum: ['PENDING', 'APPROVED', 'SUSPENDED'] })
+  @IsEnum(['PENDING', 'APPROVED', 'SUSPENDED'])
+  status!: 'PENDING' | 'APPROVED' | 'SUSPENDED';
+}
+
+export class ReviewDto {
+  @ApiProperty({ minimum: 1, maximum: 5 }) @IsInt() @Min(1) @Max(5) rating!: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @Length(0, 1000) comment?: string;
+}
+
+export class RatingDto {
+  @ApiProperty() @IsString() orderId!: string;
+  @ApiProperty({ enum: ['restaurant', 'rider', 'food'] })
+  @IsEnum(['restaurant', 'rider', 'food'])
+  target!: 'restaurant' | 'rider' | 'food';
+  @ApiProperty({ minimum: 1, maximum: 5 }) @IsInt() @Min(1) @Max(5) score!: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @Length(0, 1000) comment?: string;
+}

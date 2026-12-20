@@ -1,0 +1,162 @@
+import 'dotenv/config';
+import { hash } from '@node-rs/argon2';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from './schema';
+import seedData from './seed-data.json';
+
+const toMinor = (egp: number) => Math.round(egp * 100);
+
+interface SeedItem {
+  id: string;
+  name: string;
+  price: number;
+  category: string;
+  image: string;
+  desc: string;
+}
+interface SeedRestaurant {
+  id: string;
+  name: string;
+  cuisine: string;
+  area: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  deliveryTime: { min: number; max: number };
+  minOrder: number;
+  image: string;
+  coverColor: string;
+  isOpen: boolean;
+  badge?: string;
+  description: string;
+  items: SeedItem[];
+}
+interface SeedOffer {
+  id: string;
+  name: string;
+  description: string;
+  image: string;
+  originalPrice: number;
+  discountedPrice: number;
+  items: string[];
+  options: object;
+}
+
+async function main() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL is required');
+  const pool = new Pool({ connectionString: url });
+  const db = drizzle(pool, { schema });
+
+  const data = seedData as unknown as {
+    restaurants: SeedRestaurant[];
+    offers: Record<string, SeedOffer[]>;
+    promoCodes: { code: string; type: string; value: number; minOrder: number; expiresAt: string }[];
+  };
+
+  // Demo users, one per role. Password is for local development only.
+  const demoUsers = [
+    { email: 'admin@mazboot.local', fullName: 'Demo Admin', role: 'ADMIN' as const },
+    { email: 'owner@mazboot.local', fullName: 'Demo Owner', role: 'OWNER' as const },
+    { email: 'rider@mazboot.local', fullName: 'Demo Rider', role: 'RIDER' as const },
+    { email: 'customer@mazboot.local', fullName: 'Demo Customer', role: 'CUSTOMER' as const },
+  ];
+  const userIds: Record<string, string> = {};
+  for (const demo of demoUsers) {
+    const [user] = await db
+      .insert(schema.users)
+      .values({ ...demo, passwordHash: await hash('password123'), status: 'ACTIVE' })
+      .onConflictDoUpdate({
+        target: schema.users.email,
+        set: { fullName: demo.fullName, role: demo.role, status: 'ACTIVE' },
+      })
+      .returning();
+    userIds[demo.role] = user.id;
+  }
+
+  for (const r of data.restaurants) {
+    await db
+      .insert(schema.restaurants)
+      .values({
+        id: r.id,
+        name: r.name,
+        cuisine: r.cuisine,
+        description: r.description,
+        area: r.area,
+        latitude: r.lat,
+        longitude: r.lng,
+        imageUrl: r.image,
+        coverColor: r.coverColor,
+        badge: r.badge ?? null,
+        isOpen: r.isOpen,
+        minOrderMinor: toMinor(r.minOrder),
+        deliveryFeeMinor: toMinor(20),
+        deliveryTimeMin: r.deliveryTime.min,
+        deliveryTimeMax: r.deliveryTime.max,
+        ratingAverage: r.rating,
+        ownerId: r.id === 'rest_1' ? userIds.OWNER : null,
+      })
+      .onConflictDoNothing();
+
+    for (const [index, item] of r.items.entries()) {
+      await db
+        .insert(schema.menuItems)
+        .values({
+          id: item.id,
+          restaurantId: r.id,
+          name: item.name,
+          description: item.desc,
+          category: item.category,
+          priceMinor: toMinor(item.price),
+          imageUrl: item.image,
+          sortOrder: index,
+        })
+        .onConflictDoNothing();
+    }
+
+    for (const offer of data.offers[r.id] ?? []) {
+      await db
+        .insert(schema.offers)
+        .values({
+          id: offer.id,
+          restaurantId: r.id,
+          name: offer.name,
+          description: offer.description,
+          imageUrl: offer.image,
+          originalPriceMinor: toMinor(offer.originalPrice),
+          priceMinor: toMinor(offer.discountedPrice),
+          includedItems: offer.items,
+          options: offer.options,
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  const promoTypes = {
+    percent: 'PERCENT',
+    fixed: 'FIXED',
+    delivery: 'FREE_DELIVERY',
+  } as const;
+  for (const promo of data.promoCodes) {
+    await db
+      .insert(schema.promoCodes)
+      .values({
+        code: promo.code,
+        type: promoTypes[promo.type as keyof typeof promoTypes],
+        value: promo.type === 'fixed' ? toMinor(promo.value) : promo.value,
+        minOrderMinor: toMinor(promo.minOrder),
+        expiresAt: new Date(promo.expiresAt),
+      })
+      .onConflictDoNothing();
+  }
+
+  await pool.end();
+  console.log('Seed complete: 4 demo users, 4 restaurants, 24 menu items, 12 offers, 3 promo codes.');
+  console.log('Demo login (all roles, local only): password123');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

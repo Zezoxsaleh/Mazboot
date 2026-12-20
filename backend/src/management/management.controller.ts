@@ -1,0 +1,182 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
+import { JwtAuthGuard, Roles, RolesGuard } from '../auth/guards';
+import {
+  AssignOwnerDto,
+  CreateRestaurantDto,
+  MenuItemDto,
+  OfferDto,
+  RatingDto,
+  ReviewDto,
+  SetRestaurantStatusDto,
+  SetUserStatusDto,
+  UpdateRestaurantDto,
+} from './dto';
+import { ManagementService } from './management.service';
+
+@ApiTags('management')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller()
+export class ManagementController {
+  constructor(private readonly management: ManagementService) {}
+
+  // Owner
+  @Post('owner/restaurants')
+  @Roles('OWNER')
+  createRestaurant(@Req() req: FastifyRequest, @Body() dto: CreateRestaurantDto) {
+    return this.management.createRestaurant(req.user!, dto);
+  }
+
+  @Get('owner/restaurants')
+  @Roles('OWNER', 'ADMIN')
+  myRestaurants(@Req() req: FastifyRequest) {
+    return this.management.myRestaurants(req.user!);
+  }
+
+  @Patch('owner/restaurants/:id')
+  @Roles('OWNER', 'ADMIN')
+  updateRestaurant(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: UpdateRestaurantDto) {
+    return this.management.updateRestaurant(req.user!, id, dto);
+  }
+
+  @Post('owner/restaurants/:id/menu')
+  @Roles('OWNER', 'ADMIN')
+  addMenuItem(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: MenuItemDto) {
+    return this.management.addMenuItem(req.user!, id, dto);
+  }
+
+  @Put('owner/restaurants/:id/menu/:itemId')
+  @Roles('OWNER', 'ADMIN')
+  updateMenuItem(@Req() req: FastifyRequest, @Param('id') id: string, @Param('itemId') itemId: string, @Body() dto: MenuItemDto) {
+    return this.management.updateMenuItem(req.user!, id, itemId, dto);
+  }
+
+  @Delete('owner/restaurants/:id/menu/:itemId')
+  @Roles('OWNER', 'ADMIN')
+  deleteMenuItem(@Req() req: FastifyRequest, @Param('id') id: string, @Param('itemId') itemId: string) {
+    return this.management.deleteMenuItem(req.user!, id, itemId);
+  }
+
+  @Post('owner/restaurants/:id/offers')
+  @Roles('OWNER', 'ADMIN')
+  addOffer(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: OfferDto) {
+    return this.management.addOffer(req.user!, id, dto);
+  }
+
+  @Put('owner/restaurants/:id/offers/:offerId')
+  @Roles('OWNER', 'ADMIN')
+  updateOffer(@Req() req: FastifyRequest, @Param('id') id: string, @Param('offerId') offerId: string, @Body() dto: OfferDto) {
+    return this.management.updateOffer(req.user!, id, offerId, dto);
+  }
+
+  @Delete('owner/restaurants/:id/offers/:offerId')
+  @Roles('OWNER', 'ADMIN')
+  deleteOffer(@Req() req: FastifyRequest, @Param('id') id: string, @Param('offerId') offerId: string) {
+    return this.management.deleteOffer(req.user!, id, offerId);
+  }
+
+  @Get('owner/restaurants/:id/reports/monthly')
+  @Roles('OWNER', 'ADMIN')
+  monthlyReport(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Query('year') year?: string,
+    @Query('month') month?: string,
+  ) {
+    const now = new Date();
+    return this.management.monthlyReport(
+      req.user!,
+      id,
+      year ? Number(year) : now.getUTCFullYear(),
+      month ? Number(month) : now.getUTCMonth() + 1,
+    );
+  }
+
+  // Admin
+  @Get('admin/users')
+  @Roles('ADMIN')
+  listUsers(@Query('status') status?: string) {
+    return this.management.listUsers(status);
+  }
+
+  @Patch('admin/users/:id/status')
+  @Roles('ADMIN')
+  setUserStatus(@Param('id') id: string, @Body() dto: SetUserStatusDto) {
+    return this.management.setUserStatus(id, dto.status);
+  }
+
+  @Get('admin/restaurants-with-owners')
+  @Roles('ADMIN')
+  restaurantsWithOwners() {
+    return this.management.restaurantsWithOwners();
+  }
+
+  @Post('admin/restaurants/:id/owner')
+  @Roles('ADMIN')
+  assignOwner(@Param('id') id: string, @Body() dto: AssignOwnerDto) {
+    return this.management.assignOwner(id, dto);
+  }
+
+  @Delete('admin/restaurants/:id/owner')
+  @Roles('ADMIN')
+  removeOwner(@Param('id') id: string) {
+    return this.management.removeOwner(id);
+  }
+
+  @Patch('admin/restaurants/:id/status')
+  @Roles('ADMIN')
+  setRestaurantStatus(@Param('id') id: string, @Body() dto: SetRestaurantStatusDto) {
+    return this.management.setRestaurantStatus(id, dto.status);
+  }
+
+  // Customer: reviews, ratings, favourites, notifications
+  @Post('restaurants/:id/reviews')
+  @Roles('CUSTOMER')
+  addReview(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: ReviewDto) {
+    return this.management.addReview(req.user!, id, dto);
+  }
+
+  @Post('ratings')
+  @Roles('CUSTOMER')
+  addRating(@Req() req: FastifyRequest, @Body() dto: RatingDto) {
+    return this.management.addRating(req.user!, dto);
+  }
+
+  @Get('ratings')
+  @Roles('CUSTOMER')
+  myRatings(@Req() req: FastifyRequest) {
+    return this.management.myRatings(req.user!);
+  }
+
+  @Get('favourites')
+  listFavourites(@Req() req: FastifyRequest) {
+    return this.management.listFavourites(req.user!);
+  }
+
+  @Post('favourites/:restaurantId')
+  addFavourite(@Req() req: FastifyRequest, @Param('restaurantId') restaurantId: string) {
+    return this.management.addFavourite(req.user!, restaurantId);
+  }
+
+  @Delete('favourites/:restaurantId')
+  removeFavourite(@Req() req: FastifyRequest, @Param('restaurantId') restaurantId: string) {
+    return this.management.removeFavourite(req.user!, restaurantId);
+  }
+
+  @Get('notifications')
+  listNotifications(@Req() req: FastifyRequest) {
+    return this.management.listNotifications(req.user!);
+  }
+
+  @Patch('notifications/:id/read')
+  markRead(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.markNotificationRead(req.user!, id);
+  }
+
+  @Post('notifications/read-all')
+  markAllRead(@Req() req: FastifyRequest) {
+    return this.management.markAllNotificationsRead(req.user!);
+  }
+}
