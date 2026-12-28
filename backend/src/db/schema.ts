@@ -36,6 +36,7 @@ export const orderStatusEnum = pgEnum('order_status', [
   'PLACED',
   'CONFIRMED',
   'PREPARING',
+  'READY_FOR_PICKUP',
   'ON_THE_WAY',
   'DELIVERED',
   'CANCELLED',
@@ -50,10 +51,19 @@ export const paymentStatusEnum = pgEnum('payment_status', [
 ]);
 export const deliveryStatusEnum = pgEnum('delivery_status', [
   'UNASSIGNED',
+  'OFFERED',
   'ASSIGNED',
   'PICKED_UP',
   'DELIVERED',
   'CANCELLED',
+]);
+export const deliveryModeEnum = pgEnum('delivery_mode', ['PLATFORM', 'OWN', 'HYBRID']);
+export const riderFleetEnum = pgEnum('rider_fleet', ['PLATFORM', 'RESTAURANT']);
+export const dispatchOfferStatusEnum = pgEnum('dispatch_offer_status', [
+  'OFFERED',
+  'ACCEPTED',
+  'REJECTED',
+  'EXPIRED',
 ]);
 export const promoTypeEnum = pgEnum('promo_type', ['PERCENT', 'FIXED', 'FREE_DELIVERY']);
 export const ratingTargetEnum = pgEnum('rating_target', ['RESTAURANT', 'RIDER', 'FOOD']);
@@ -123,6 +133,7 @@ export const restaurants = pgTable(
     status: restaurantStatusEnum('status').default('APPROVED').notNull(),
     minOrderMinor: integer('min_order_minor').default(0).notNull(),
     deliveryFeeMinor: integer('delivery_fee_minor').default(0).notNull(),
+    deliveryMode: deliveryModeEnum('delivery_mode').default('HYBRID').notNull(),
     deliveryTimeMin: integer('delivery_time_min').default(20).notNull(),
     deliveryTimeMax: integer('delivery_time_max').default(35).notNull(),
     ratingAverage: doublePrecision('rating_average').default(0).notNull(),
@@ -317,6 +328,9 @@ export const deliveries = pgTable(
       .unique()
       .references(() => orders.id),
     riderId: uuid('rider_id').references(() => users.id, { onDelete: 'set null' }),
+    offeredRiderId: uuid('offered_rider_id').references(() => users.id, { onDelete: 'set null' }),
+    offerExpiresAt: timestamp('offer_expires_at', { withTimezone: true }),
+    dispatchAttempts: integer('dispatch_attempts').default(0).notNull(),
     status: deliveryStatusEnum('status').default('UNASSIGNED').notNull(),
     pickupAddress: text('pickup_address'),
     dropoffAddress: text('dropoff_address'),
@@ -329,6 +343,53 @@ export const deliveries = pgTable(
   (t) => [
     index('deliveries_status_created_idx').on(t.status, t.createdAt),
     index('deliveries_rider_status_idx').on(t.riderId, t.status),
+  ],
+);
+
+export const riderProfiles = pgTable(
+  'rider_profiles',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    fleetType: riderFleetEnum('fleet_type').default('PLATFORM').notNull(),
+    restaurantId: text('restaurant_id').references(() => restaurants.id, {
+      onDelete: 'set null',
+    }),
+    isAvailable: boolean('is_available').default(false).notNull(),
+    maxActiveOrders: integer('max_active_orders').default(2).notNull(),
+    lastLatitude: doublePrecision('last_latitude'),
+    lastLongitude: doublePrecision('last_longitude'),
+    lastLocationAt: timestamp('last_location_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index('rider_profiles_available_idx').on(t.isAvailable, t.fleetType),
+    index('rider_profiles_restaurant_idx').on(t.restaurantId),
+    check('rider_profiles_max_active_range', sql`${t.maxActiveOrders} BETWEEN 1 AND 10`),
+  ],
+);
+
+export const dispatchOffers = pgTable(
+  'dispatch_offers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    riderId: uuid('rider_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: dispatchOfferStatusEnum('status').default('OFFERED').notNull(),
+    distanceKm: doublePrecision('distance_km'),
+    score: doublePrecision('score'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('dispatch_offers_order_status_idx').on(t.orderId, t.status),
+    index('dispatch_offers_rider_status_idx').on(t.riderId, t.status),
   ],
 );
 

@@ -71,7 +71,8 @@ export class ManagementService {
         longitude: dto.lng,
         imageUrl: dto.image,
         minOrderMinor: toMinor(dto.minOrder ?? 0),
-        deliveryFeeMinor: toMinor(dto.deliveryFee ?? 20),
+        deliveryFeeMinor: toMinor(dto.deliveryFee ?? 25),
+        deliveryMode: (dto.deliveryMode?.toUpperCase() as 'PLATFORM' | 'OWN' | 'HYBRID') ?? 'HYBRID',
         ownerId: user.id,
         status: 'PENDING', // admin approval required before it appears publicly
         isOpen: false,
@@ -102,6 +103,7 @@ export class ManagementService {
         isOpen: dto.isOpen,
         minOrderMinor: dto.minOrder !== undefined ? toMinor(dto.minOrder) : undefined,
         deliveryFeeMinor: dto.deliveryFee !== undefined ? toMinor(dto.deliveryFee) : undefined,
+        deliveryMode: dto.deliveryMode?.toUpperCase() as 'PLATFORM' | 'OWN' | 'HYBRID' | undefined,
         deliveryTimeMin: dto.deliveryTimeMin,
         deliveryTimeMax: dto.deliveryTimeMax,
       })
@@ -122,7 +124,8 @@ export class ManagementService {
       rating: r.ratingAverage,
       ratingCount: r.ratingCount,
       minOrder: toEgp(r.minOrderMinor),
-      deliveryFee: toEgp(r.deliveryFeeMinor),
+      deliveryFee: r.deliveryMode === 'OWN' ? toEgp(r.deliveryFeeMinor) : 25,
+      deliveryMode: r.deliveryMode.toLowerCase(),
       image: r.imageUrl,
     };
   }

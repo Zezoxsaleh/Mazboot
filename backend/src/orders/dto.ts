@@ -78,9 +78,9 @@ export class CreateOrderDto {
 
 export class UpdateOrderStatusDto {
   @ApiProperty({
-    enum: ['placed', 'confirmed', 'preparing', 'on_the_way', 'delivered', 'cancelled'],
+    enum: ['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'on_the_way', 'delivered', 'cancelled'],
   })
-  @IsEnum(['placed', 'confirmed', 'preparing', 'on_the_way', 'delivered', 'cancelled'])
+  @IsEnum(['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'on_the_way', 'delivered', 'cancelled'])
   status!: string;
 }
 

@@ -75,6 +75,22 @@ async function main() {
     userIds[demo.role] = user.id;
   }
 
+  await db
+    .insert(schema.riderProfiles)
+    .values({
+      userId: userIds.RIDER,
+      fleetType: 'PLATFORM',
+      isAvailable: true,
+      maxActiveOrders: 2,
+      lastLatitude: 30.062,
+      lastLongitude: 31.22,
+      lastLocationAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: schema.riderProfiles.userId,
+      set: { isAvailable: true, lastLatitude: 30.062, lastLongitude: 31.22 },
+    });
+
   for (const r of data.restaurants) {
     await db
       .insert(schema.restaurants)

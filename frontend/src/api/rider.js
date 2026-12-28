@@ -55,3 +55,31 @@ export async function getRiderStats(riderId) {
   }
 }
 
+
+export async function getRiderProfile() {
+  try {
+    if (USE_MOCK_API) return { fleetType: "platform", restaurantId: null, isAvailable: true, maxActiveOrders: 2 };
+    return await api.get("/rider/profile");
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function updateRiderProfile(patch) {
+  try {
+    if (USE_MOCK_API) return { fleetType: "platform", restaurantId: null, maxActiveOrders: 2, ...patch };
+    return await api.patch("/rider/profile", patch);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function rejectDelivery(orderId) {
+  try {
+    if (USE_MOCK_API) return { rejected: true, orderId };
+    return await api.post(`/rider/deliveries/${encodeURIComponent(orderId)}/reject`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function updateRiderLocation(lat, lng, orderId) {
+  try {
+    if (USE_MOCK_API) return { lat, lng, orderId: orderId ?? null };
+    return await api.post("/rider/location", { lat, lng, orderId });
+  } catch (e) { throw toApiError(e); }
+}

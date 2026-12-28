@@ -31,6 +31,7 @@ export class CreateRestaurantDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) minOrder?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) deliveryFee?: number;
+  @ApiProperty({ required: false, enum: ['platform', 'own', 'hybrid'] }) @IsOptional() @IsEnum(['platform', 'own', 'hybrid']) deliveryMode?: 'platform' | 'own' | 'hybrid';
 }
 
 export class UpdateRestaurantDto {
@@ -39,6 +40,7 @@ export class UpdateRestaurantDto {
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isOpen?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) minOrder?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) deliveryFee?: number;
+  @ApiProperty({ required: false, enum: ['platform', 'own', 'hybrid'] }) @IsOptional() @IsEnum(['platform', 'own', 'hybrid']) deliveryMode?: 'platform' | 'own' | 'hybrid';
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) deliveryTimeMin?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) deliveryTimeMax?: number;
 }

@@ -87,7 +87,7 @@ describe('Stripe payments (e2e, stubbed API)', () => {
       .expect(201);
     orderId = order.body.id;
     expect(order.body.paymentStatus).toBe('pending');
-    expect(order.body.total).toBe(130);
+    expect(order.body.total).toBe(135);
   });
 
   afterAll(async () => {
@@ -112,7 +112,7 @@ describe('Stripe payments (e2e, stubbed API)', () => {
       .set('Cookie', customerCookies)
       .expect(201);
     expect(res.body.clientSecret).toBe('pi_test_e2e_secret_abc');
-    expect(intentAmount).toBe(13000); // 130 EGP in piastres, from the order row
+    expect(intentAmount).toBe(13500); // 135 EGP in piastres, from the order row
   });
 
   it('rejects a webhook with a bad signature', async () => {

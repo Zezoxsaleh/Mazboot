@@ -31,7 +31,8 @@ import { ApplyOffersDto, ApplyPromoDto, CreateOrderDto } from './dto';
 const STATUS_FLOW: Record<OrderStatus, OrderStatus[]> = {
   PLACED: ['CONFIRMED', 'CANCELLED'],
   CONFIRMED: ['PREPARING', 'CANCELLED'],
-  PREPARING: ['ON_THE_WAY', 'CANCELLED'],
+  PREPARING: ['READY_FOR_PICKUP', 'CANCELLED'],
+  READY_FOR_PICKUP: ['ON_THE_WAY', 'CANCELLED'],
   ON_THE_WAY: ['DELIVERED'],
   DELIVERED: [],
   CANCELLED: [],
@@ -210,7 +211,9 @@ export class OrdersService {
         );
       }
 
-      const deliveryFeeMinor = restaurant.deliveryFeeMinor;
+      const platformFeeMinor = Math.round(Number(process.env.PLATFORM_DELIVERY_FEE_EGP ?? 25) * 100);
+      const deliveryFeeMinor =
+        restaurant.deliveryMode === 'OWN' ? restaurant.deliveryFeeMinor : platformFeeMinor;
       let discountMinor = 0;
       let promo: typeof promoCodes.$inferSelect | undefined;
       if (dto.promoCode) {
@@ -376,7 +379,7 @@ export class OrdersService {
       }
     }
 
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const [updated] = await tx
         .update(orders)
         .set({ status: toStatus })
@@ -432,11 +435,19 @@ export class OrdersService {
       });
       return dto;
     });
+    if (toStatus === 'READY_FOR_PICKUP') {
+      // Auto-dispatch listens for this; emitAsync so the response already
+      // reflects whether a rider was offered the order.
+      await this.events.emitAsync('order.ready', { orderId });
+      const [fresh] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (fresh) return this.toOrderDto(fresh);
+    }
+    return result;
   }
 
   private assertTransitionRole(user: AuthenticatedUser, order: OrderRow, toStatus: OrderStatus) {
     if (user.role === 'ADMIN') return;
-    const ownerTransitions: OrderStatus[] = ['CONFIRMED', 'PREPARING'];
+    const ownerTransitions: OrderStatus[] = ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'];
     const riderTransitions: OrderStatus[] = ['ON_THE_WAY', 'DELIVERED'];
     if (ownerTransitions.includes(toStatus) && user.role !== 'OWNER') {
       throw new ForbiddenException('Only the restaurant owner can do this');
@@ -447,6 +458,9 @@ export class OrdersService {
     if (toStatus === 'CANCELLED') {
       if (user.role === 'CUSTOMER' && !['PLACED', 'CONFIRMED'].includes(order.status)) {
         throw new ForbiddenException('This order can no longer be cancelled');
+      }
+      if (user.role === 'OWNER' && !['PLACED', 'CONFIRMED', 'PREPARING'].includes(order.status)) {
+        throw new ForbiddenException('The restaurant can no longer cancel this order');
       }
       if (user.role === 'RIDER') {
         throw new ForbiddenException('Riders cannot cancel orders');
@@ -475,6 +489,10 @@ export class OrdersService {
       paymentMethod: order.paymentMethod.toLowerCase(),
       paymentStatus: payment?.status.toLowerCase() ?? null,
       deliveryStatus: delivery?.status.toLowerCase() ?? null,
+      riderAssigned: Boolean(delivery?.riderId),
+      dispatchAttempts: delivery?.dispatchAttempts ?? 0,
+      restaurantLat: restaurant?.latitude ?? null,
+      restaurantLng: restaurant?.longitude ?? null,
       items: items.map((item) => ({
         id: item.menuItemId ?? item.offerId,
         name: item.nameSnapshot,

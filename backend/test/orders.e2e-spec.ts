@@ -71,8 +71,8 @@ describe('Orders + checkout (e2e)', () => {
     orderId = res.body.id;
     expect(res.body.subtotal).toBe(185);
     expect(res.body.discount).toBe(18.5);
-    expect(res.body.deliveryFee).toBe(20);
-    expect(res.body.total).toBe(186.5);
+    expect(res.body.deliveryFee).toBe(25); // fixed Mazboot platform fee
+    expect(res.body.total).toBe(191.5);
     expect(res.body.status).toBe('placed');
     expect(res.body.paymentStatus).toBe('cash_on_delivery');
 
@@ -136,6 +136,25 @@ describe('Orders + checkout (e2e)', () => {
       .set('Cookie', ownerCookies)
       .send({ status: 'preparing' })
       .expect(200);
+    // Nobody can skip READY_FOR_PICKUP: the kitchen must declare readiness
+    // before a rider can pick the order up.
+    await request(app.getHttpServer())
+      .patch(`/orders/${orderId}/status`)
+      .set('Cookie', ownerCookies)
+      .send({ status: 'on_the_way' })
+      .expect(400);
+    const ready = await request(app.getHttpServer())
+      .patch(`/orders/${orderId}/status`)
+      .set('Cookie', ownerCookies)
+      .send({ status: 'ready_for_pickup' })
+      .expect(200);
+    expect(ready.body.status).toBe('ready_for_pickup');
+    // Customer cannot mark their own order delivered.
+    await request(app.getHttpServer())
+      .patch(`/orders/${orderId}/status`)
+      .set('Cookie', customerCookies)
+      .send({ status: 'delivered' })
+      .expect(400);
   });
 
   it('lists orders for the customer', async () => {

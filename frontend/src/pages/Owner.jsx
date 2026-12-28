@@ -650,7 +650,15 @@ function MenuTab({
 
 // Orders Tab Component
 function OrdersTab({ filteredOrders, handleStatusChange }) {
-  const statusOptions = ['placed', 'confirmed', 'preparing', 'on_the_way', 'delivered', 'cancelled'];
+  const nextStatuses = {
+    placed: ['placed', 'confirmed', 'cancelled'],
+    confirmed: ['confirmed', 'preparing', 'cancelled'],
+    preparing: ['preparing', 'ready_for_pickup', 'cancelled'],
+    ready_for_pickup: ['ready_for_pickup'],
+    on_the_way: ['on_the_way'],
+    delivered: ['delivered'],
+    cancelled: ['cancelled'],
+  };
 
   return (
     <div>
@@ -700,9 +708,9 @@ function OrdersTab({ filteredOrders, handleStatusChange }) {
                       color: "var(--text)"
                     }}
                   >
-                    {statusOptions.map(status => (
+                    {(nextStatuses[order.status] || [order.status]).map(status => (
                       <option key={status} value={status}>
-                        {status.replace('_', ' ').toUpperCase()}
+                        {status.replaceAll('_', ' ').toUpperCase()}
                       </option>
                     ))}
                   </select>
@@ -1031,6 +1039,7 @@ function getStatusColor(status) {
     placed: 'var(--blue)',
     confirmed: 'var(--amber)',
     preparing: 'var(--orange)',
+    ready_for_pickup: '#e67e22',
     on_the_way: 'var(--purple)',
     delivered: 'var(--green)',
     cancelled: 'var(--red)'
