@@ -34,7 +34,18 @@ password `password123`, local only):
 `admin@mazboot.local`, `owner@mazboot.local`, `rider@mazboot.local`,
 `customer@mazboot.local`.
 
-## Run locally without Docker
+## Run locally without Docker (one terminal)
+
+```bash
+pip install pgserver   # once — embedded PostgreSQL, no Docker needed
+python run_mazboot_local.py
+```
+
+The launcher starts Postgres, writes the env files, installs dependencies
+on first run, migrates + seeds, and starts backend (:4000) and frontend
+(:5173). Ctrl+C stops everything.
+
+## Run locally without Docker (manual)
 
 Prerequisites: Node 20+, PostgreSQL 16.
 

@@ -36,11 +36,12 @@ export const orderStatusEnum = pgEnum('order_status', [
   'PLACED',
   'CONFIRMED',
   'PREPARING',
+  'READY_FOR_PICKUP',
   'ON_THE_WAY',
   'DELIVERED',
   'CANCELLED',
 ]);
-export const paymentMethodEnum = pgEnum('payment_method', ['CARD', 'WALLET', 'CASH']);
+export const paymentMethodEnum = pgEnum('payment_method', ['CARD', 'WALLET', 'CASH', 'FAWRY']);
 export const paymentStatusEnum = pgEnum('payment_status', [
   'PENDING',
   'PAID',
@@ -50,10 +51,19 @@ export const paymentStatusEnum = pgEnum('payment_status', [
 ]);
 export const deliveryStatusEnum = pgEnum('delivery_status', [
   'UNASSIGNED',
+  'OFFERED',
   'ASSIGNED',
   'PICKED_UP',
   'DELIVERED',
   'CANCELLED',
+]);
+export const deliveryModeEnum = pgEnum('delivery_mode', ['PLATFORM', 'OWN', 'HYBRID']);
+export const riderFleetEnum = pgEnum('rider_fleet', ['PLATFORM', 'RESTAURANT']);
+export const dispatchOfferStatusEnum = pgEnum('dispatch_offer_status', [
+  'OFFERED',
+  'ACCEPTED',
+  'REJECTED',
+  'EXPIRED',
 ]);
 export const promoTypeEnum = pgEnum('promo_type', ['PERCENT', 'FIXED', 'FREE_DELIVERY']);
 export const ratingTargetEnum = pgEnum('rating_target', ['RESTAURANT', 'RIDER', 'FOOD']);
@@ -117,12 +127,14 @@ export const restaurants = pgTable(
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
     imageUrl: text('image_url'),
+    logoUrl: text('logo_url'),
     coverColor: text('cover_color'),
     badge: text('badge'),
     isOpen: boolean('is_open').default(true).notNull(),
     status: restaurantStatusEnum('status').default('APPROVED').notNull(),
     minOrderMinor: integer('min_order_minor').default(0).notNull(),
     deliveryFeeMinor: integer('delivery_fee_minor').default(0).notNull(),
+    deliveryMode: deliveryModeEnum('delivery_mode').default('HYBRID').notNull(),
     deliveryTimeMin: integer('delivery_time_min').default(20).notNull(),
     deliveryTimeMax: integer('delivery_time_max').default(35).notNull(),
     ratingAverage: doublePrecision('rating_average').default(0).notNull(),
@@ -151,6 +163,9 @@ export const menuItems = pgTable(
     priceMinor: integer('price_minor').notNull(),
     imageUrl: text('image_url'),
     isAvailable: boolean('is_available').default(true).notNull(),
+    ratingAverage: doublePrecision('rating_average').default(0).notNull(),
+    ratingCount: integer('rating_count').default(0).notNull(),
+    discountPercent: integer('discount_percent').default(0).notNull(),
     sortOrder: integer('sort_order').default(0).notNull(),
     ...timestamps,
   },
@@ -268,6 +283,7 @@ export const orderItems = pgTable(
     unitPriceMinor: integer('unit_price_minor').notNull(),
     quantity: integer('quantity').notNull(),
     options: jsonb('options').default({}).notNull(),
+    selectedAddons: jsonb('selected_addons').$type<{ group: string; option: string; priceDelta: number }[]>().default([]).notNull(),
   },
   (t) => [
     index('order_items_order_idx').on(t.orderId),
@@ -317,6 +333,9 @@ export const deliveries = pgTable(
       .unique()
       .references(() => orders.id),
     riderId: uuid('rider_id').references(() => users.id, { onDelete: 'set null' }),
+    offeredRiderId: uuid('offered_rider_id').references(() => users.id, { onDelete: 'set null' }),
+    offerExpiresAt: timestamp('offer_expires_at', { withTimezone: true }),
+    dispatchAttempts: integer('dispatch_attempts').default(0).notNull(),
     status: deliveryStatusEnum('status').default('UNASSIGNED').notNull(),
     pickupAddress: text('pickup_address'),
     dropoffAddress: text('dropoff_address'),
@@ -329,6 +348,53 @@ export const deliveries = pgTable(
   (t) => [
     index('deliveries_status_created_idx').on(t.status, t.createdAt),
     index('deliveries_rider_status_idx').on(t.riderId, t.status),
+  ],
+);
+
+export const riderProfiles = pgTable(
+  'rider_profiles',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    fleetType: riderFleetEnum('fleet_type').default('PLATFORM').notNull(),
+    restaurantId: text('restaurant_id').references(() => restaurants.id, {
+      onDelete: 'set null',
+    }),
+    isAvailable: boolean('is_available').default(false).notNull(),
+    maxActiveOrders: integer('max_active_orders').default(2).notNull(),
+    lastLatitude: doublePrecision('last_latitude'),
+    lastLongitude: doublePrecision('last_longitude'),
+    lastLocationAt: timestamp('last_location_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index('rider_profiles_available_idx').on(t.isAvailable, t.fleetType),
+    index('rider_profiles_restaurant_idx').on(t.restaurantId),
+    check('rider_profiles_max_active_range', sql`${t.maxActiveOrders} BETWEEN 1 AND 10`),
+  ],
+);
+
+export const dispatchOffers = pgTable(
+  'dispatch_offers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    riderId: uuid('rider_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: dispatchOfferStatusEnum('status').default('OFFERED').notNull(),
+    distanceKm: doublePrecision('distance_km'),
+    score: doublePrecision('score'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('dispatch_offers_order_status_idx').on(t.orderId, t.status),
+    index('dispatch_offers_rider_status_idx').on(t.riderId, t.status),
   ],
 );
 
@@ -348,7 +414,35 @@ export const reviews = pgTable(
   },
   (t) => [
     index('reviews_restaurant_created_idx').on(t.restaurantId, t.createdAt),
+    unique('reviews_user_restaurant_unique').on(t.userId, t.restaurantId),
     check('reviews_rating_range', sql`${t.rating} BETWEEN 1 AND 5`),
+  ],
+);
+
+export const menuItemRatings = pgTable(
+  'menu_item_ratings',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    menuItemId: text('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'cascade' }),
+    restaurantId: text('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull(),
+    comment: text('comment').default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    unique('menu_item_ratings_user_item_unique').on(t.userId, t.menuItemId),
+    index('menu_item_ratings_item_created_idx').on(t.menuItemId, t.createdAt),
+    check('menu_item_ratings_rating_range', sql`${t.rating} BETWEEN 1 AND 5`),
   ],
 );
 
@@ -443,3 +537,57 @@ export type User = typeof users.$inferSelect;
 export type Restaurant = typeof restaurants.$inferSelect;
 export type MenuItem = typeof menuItems.$inferSelect;
 export type Offer = typeof offers.$inferSelect;
+
+export const addonGroups = pgTable('addon_groups', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  restaurantId: text('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  isRequired: boolean('is_required').notNull().default(false),
+  minSelect: integer('min_select').notNull().default(0),
+  maxSelect: integer('max_select').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const addonOptions = pgTable('addon_options', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  groupId: uuid('group_id').notNull().references(() => addonGroups.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  priceDeltaMinor: integer('price_delta_minor').notNull().default(0),
+  isAvailable: boolean('is_available').notNull().default(true),
+});
+
+export const menuItemAddonGroups = pgTable('menu_item_addon_groups', {
+  menuItemId: text('menu_item_id').notNull().references(() => menuItems.id, { onDelete: 'cascade' }),
+  groupId: uuid('group_id').notNull().references(() => addonGroups.id, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.menuItemId, t.groupId] })]);
+
+export const subscriptionStatusEnum = pgEnum('subscription_status', ['ACTIVE', 'EXPIRED', 'CANCELLED']);
+
+export const subscriptionPlans = pgTable('subscription_plans', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  priceMinor: integer('price_minor').notNull().default(0),
+  periodDays: integer('period_days').notNull().default(30),
+  maxMenuItems: integer('max_menu_items'), // null = unlimited
+  maxRestaurantRiders: integer('max_restaurant_riders'), // null = unlimited
+  promoted: boolean('promoted').notNull().default(false),
+  description: text('description').default('').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const restaurantSubscriptions = pgTable(
+  'restaurant_subscriptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    restaurantId: text('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+    planId: text('plan_id').notNull().references(() => subscriptionPlans.id),
+    status: subscriptionStatusEnum('status').notNull().default('ACTIVE'),
+    priceMinor: integer('price_minor').notNull().default(0),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('restaurant_subscriptions_restaurant_idx').on(t.restaurantId, t.status)],
+);

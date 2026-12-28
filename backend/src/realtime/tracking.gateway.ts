@@ -114,7 +114,7 @@ export class TrackingGateway {
         .from(deliveries)
         .where(eq(deliveries.orderId, orderId))
         .limit(1);
-      return delivery?.riderId === user.sub;
+      return delivery?.riderId === user.sub || delivery?.offeredRiderId === user.sub;
     }
     return false;
   }
@@ -128,6 +128,16 @@ export class TrackingGateway {
   @OnEvent('delivery.location')
   onDeliveryLocation(event: DeliveryLocationEvent) {
     this.server.to(`order:${event.orderId}`).emit('delivery.location', event);
+  }
+
+  @OnEvent('dispatch.offer')
+  onDispatchOffer(event: { userId: string }) {
+    this.server.to(`user:${event.userId}`).emit('dispatch.offer', event);
+  }
+
+  @OnEvent('delivery.assigned')
+  onDeliveryAssigned(event: { orderId: string; riderId: string }) {
+    this.server.to(`order:${event.orderId}`).emit('delivery.assigned', event);
   }
 
   @OnEvent('notification.created')

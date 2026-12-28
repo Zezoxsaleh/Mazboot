@@ -1,17 +1,17 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, avg, count, desc, eq, gte, inArray, isNull, sum } from 'drizzle-orm';
+import { and, avg, count, desc, eq, gte, inArray, sum } from 'drizzle-orm';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { toEgp } from '../common/money';
 import { DB, type Db } from '../db/db.module';
-import { deliveries, notifications, orders, ratings, restaurants } from '../db/schema';
+import { deliveries, dispatchOffers, orders, ratings, restaurants, riderProfiles } from '../db/schema';
+import { DispatchService } from './dispatch.service';
 import { OrdersService } from '../orders/orders.service';
 
 interface RiderLocation {
@@ -29,6 +29,7 @@ export class RiderService {
     @Inject(DB) private readonly db: Db,
     private readonly ordersService: OrdersService,
     private readonly events: EventEmitter2,
+    private readonly dispatch: DispatchService,
   ) {}
 
   private assertActiveRider(user: AuthenticatedUser) {
@@ -57,65 +58,68 @@ export class RiderService {
       deliveryFee: toEgp(order.deliveryFeeMinor),
       paymentMethod: order.paymentMethod.toLowerCase(),
       placedAt: order.placedAt.toISOString(),
+      offerExpiresAt: delivery.offerExpiresAt?.toISOString() ?? null,
+      dispatchAttempts: delivery.dispatchAttempts,
     };
   }
 
-  /** Orders the kitchen has accepted that still need a rider. */
+  /** Orders auto-dispatch has offered to this rider and not yet expired. */
   async availableDeliveries(user: AuthenticatedUser) {
     this.assertActiveRider(user);
+    await this.dispatch.expireStaleOffers();
     const rows = await this.db
-      .select({ delivery: deliveries, order: orders, restaurantName: restaurants.name })
-      .from(deliveries)
-      .innerJoin(orders, eq(deliveries.orderId, orders.id))
-      .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
+      .select({
+        delivery: deliveries,
+        order: orders,
+        restaurantName: restaurants.name,
+        offer: dispatchOffers,
+      })
+      .from(dispatchOffers)
+      .innerJoin(deliveries, eq(deliveries.orderId, dispatchOffers.orderId))
+      .innerJoin(orders, eq(orders.id, dispatchOffers.orderId))
+      .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
       .where(
-        and(
-          isNull(deliveries.riderId),
-          eq(deliveries.status, 'UNASSIGNED'),
-          inArray(orders.status, ['CONFIRMED', 'PREPARING']),
-        ),
+        and(eq(dispatchOffers.riderId, user.id), eq(dispatchOffers.status, 'OFFERED')),
       )
-      .orderBy(orders.placedAt)
+      .orderBy(dispatchOffers.createdAt)
       .limit(50);
-    return rows.map((r) => this.deliveryDto(r.delivery, r.order, r.restaurantName));
+    return rows.map((r) => ({
+      ...this.deliveryDto(r.delivery, r.order, r.restaurantName),
+      offerId: r.offer.id,
+      distanceKm: r.offer.distanceKm,
+      offerExpiresAt: r.offer.expiresAt.toISOString(),
+    }));
   }
 
-  /**
-   * Atomic accept: the UPDATE only succeeds while rider_id IS NULL, so two
-   * riders tapping accept at the same moment cannot both win.
-   */
   async acceptDelivery(user: AuthenticatedUser, orderId: string) {
     this.assertActiveRider(user);
-    const [order] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-    if (!order) throw new NotFoundException('Order not found');
-    if (!['CONFIRMED', 'PREPARING'].includes(order.status)) {
-      throw new BadRequestException('Order is not ready for rider assignment');
-    }
-    const claimed = await this.db
-      .update(deliveries)
-      .set({ riderId: user.id, status: 'ASSIGNED', acceptedAt: new Date() })
-      .where(and(eq(deliveries.orderId, orderId), isNull(deliveries.riderId)))
-      .returning();
-    if (claimed.length === 0) {
-      throw new ConflictException('This delivery was already accepted by another rider');
-    }
-    await this.db.insert(notifications).values({
-      userId: order.customerId,
-      type: 'delivery.assigned',
-      title: `Rider assigned to order ${order.orderNumber}`,
-      data: { orderId: order.id },
-    });
-    this.events.emit('notification.created', {
-      userId: order.customerId,
-      type: 'delivery.assigned',
-      title: `Rider assigned to order ${order.orderNumber}`,
-    });
-    const [restaurant] = await this.db
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, order.restaurantId))
+    await this.dispatch.acceptOffer(user, orderId);
+    const [row] = await this.db
+      .select({ delivery: deliveries, order: orders, restaurantName: restaurants.name })
+      .from(deliveries)
+      .innerJoin(orders, eq(orders.id, deliveries.orderId))
+      .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
+      .where(eq(deliveries.orderId, orderId))
       .limit(1);
-    return this.deliveryDto(claimed[0], order, restaurant?.name ?? null);
+    return this.deliveryDto(row.delivery, row.order, row.restaurantName);
+  }
+
+  async rejectDelivery(user: AuthenticatedUser, orderId: string) {
+    this.assertActiveRider(user);
+    return this.dispatch.rejectOffer(user, orderId);
+  }
+
+  getProfile(user: AuthenticatedUser) {
+    this.assertActiveRider(user);
+    return this.dispatch.getProfile(user);
+  }
+
+  updateProfile(
+    user: AuthenticatedUser,
+    dto: { isAvailable?: boolean; maxActiveOrders?: number },
+  ) {
+    this.assertActiveRider(user);
+    return this.dispatch.updateProfile(user, dto);
   }
 
   /** picked_up -> order on_the_way; delivered -> order delivered (COD settles). */
@@ -200,6 +204,15 @@ export class RiderService {
     this.assertActiveRider(user);
     const location: RiderLocation = { lat: dto.lat, lng: dto.lng, at: new Date().toISOString() };
     this.locations.set(user.id, location);
+    await this.dispatch.ensureProfile(user.id);
+    await this.db
+      .update(riderProfiles)
+      .set({
+        lastLatitude: dto.lat,
+        lastLongitude: dto.lng,
+        lastLocationAt: new Date(location.at),
+      })
+      .where(eq(riderProfiles.userId, user.id));
 
     let orderId = dto.orderId;
     if (!orderId) {

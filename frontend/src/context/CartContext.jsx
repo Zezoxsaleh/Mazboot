@@ -6,22 +6,34 @@ const CartCtx = createContext()
 export function CartProvider({ children }) {
   const [cart, setCart] = useState([]);
 
-  const addToCart = (restaurantId, item) => {
+  const addToCart = (restaurantId, item, selectedAddons = [], restaurantName) => {
     const rest = RESTAURANTS.find(r => r.id === restaurantId);
     if (cart.length > 0 && cart[0].restaurantId !== restaurantId) {
       if (!window.confirm("Replace your current cart from another restaurant?")) return;
       setCart([]);
     }
+    const addonOptionIds = selectedAddons.map(a => a.id).sort();
+    const cartKey = `${item.id}|${addonOptionIds.join(',')}`;
+    const unitPrice = item.price + selectedAddons.reduce((sum, a) => sum + (a.priceDelta || 0), 0);
     setCart(prev => {
-      const existing = prev.find(c => c.id === item.id);
-      if (existing) return prev.map(c => c.id === item.id ? { ...c, qty: c.qty + 1 } : c);
-      return [...prev, { ...item, restaurantId, restaurantName: rest.name, qty: 1 }];
+      const existing = prev.find(c => (c.cartKey ?? c.id) === cartKey);
+      if (existing) return prev.map(c => (c.cartKey ?? c.id) === cartKey ? { ...c, qty: c.qty + 1 } : c);
+      return [...prev, {
+        ...item,
+        price: unitPrice,
+        cartKey,
+        addonOptionIds,
+        addonNames: selectedAddons.map(a => a.name),
+        restaurantId,
+        restaurantName: restaurantName ?? rest?.name ?? item.restaurantName,
+        qty: 1,
+      }];
     });
   };
 
-  const removeFromCart = (itemId) => setCart(prev => prev.filter(c => c.id !== itemId));
+  const removeFromCart = (itemId) => setCart(prev => prev.filter(c => (c.cartKey ?? c.id) !== itemId));
   const updateQty = (itemId, delta) => setCart(prev =>
-    prev.map(c => c.id === itemId ? { ...c, qty: Math.max(1, c.qty + delta) } : c)
+    prev.map(c => (c.cartKey ?? c.id) === itemId ? { ...c, qty: Math.max(1, c.qty + delta) } : c)
   );
 
   const clearCart = () => setCart([]);

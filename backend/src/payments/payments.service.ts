@@ -13,7 +13,8 @@ import { eq } from 'drizzle-orm';
 import Stripe from 'stripe';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { DB, type Db } from '../db/db.module';
-import { notifications, orders, payments } from '../db/schema';
+import { notifications, orders, payments, users } from '../db/schema';
+import { PaymobService, type PaymobMethod } from './paymob.service';
 
 @Injectable()
 export class PaymentsService {
@@ -24,6 +25,7 @@ export class PaymentsService {
     @Inject(DB) private readonly db: Db,
     private readonly config: ConfigService,
     private readonly events: EventEmitter2,
+    private readonly paymob: PaymobService,
   ) {}
 
   get configured(): boolean {
@@ -99,6 +101,112 @@ export class PaymentsService {
       .where(eq(payments.id, payment.id));
 
     return { clientSecret: intent.client_secret, paymentStatus: 'pending' };
+  }
+
+  /** Which payment routes are actually configured, for the checkout UI. */
+  availableMethods() {
+    return {
+      cash: true,
+      stripe: this.configured,
+      paymob: this.paymob.availableMethods(),
+    };
+  }
+
+  /**
+   * Start a Paymob payment (card iframe / wallet redirect / Fawry code).
+   * The order's paymentMethod decides the route; amount from the DB only.
+   * PAID still only ever comes from the HMAC-verified callback.
+   */
+  async initiatePaymob(user: AuthenticatedUser, orderId: string, walletPhone?: string) {
+    const [order] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order || order.customerId !== user.id) throw new NotFoundException('Order not found');
+    if (order.paymentMethod === 'CASH') {
+      throw new BadRequestException('Cash orders do not need online payment');
+    }
+    if (order.status === 'CANCELLED') throw new BadRequestException('Order is cancelled');
+    const [payment] = await this.db
+      .select()
+      .from(payments)
+      .where(eq(payments.orderId, order.id))
+      .limit(1);
+    if (!payment) throw new NotFoundException('Payment record not found');
+    if (payment.status === 'PAID') throw new BadRequestException('Order is already paid');
+
+    const method = order.paymentMethod.toLowerCase() as PaymobMethod;
+    if (method === 'wallet' && !walletPhone) {
+      throw new BadRequestException('Wallet phone number is required (e.g. Vodafone Cash)');
+    }
+    const [customer] = await this.db.select().from(users).where(eq(users.id, user.id)).limit(1);
+    const [firstName, ...rest] = (customer?.fullName ?? 'Customer').split(' ');
+    const result = await this.paymob.initiate({
+      method,
+      amountMinor: order.totalMinor,
+      // Unique per attempt so retries never collide at Paymob.
+      merchantOrderId: `${order.orderNumber}-${Date.now()}`,
+      walletPhone,
+      billing: {
+        firstName,
+        lastName: rest.join(' '),
+        email: customer?.email ?? 'customer@mazboot.local',
+        phone: walletPhone ?? order.phone,
+        address: order.address,
+      },
+    });
+    await this.db
+      .update(payments)
+      .set({ provider: 'paymob', providerIntentId: result.paymobOrderId, status: 'PENDING' })
+      .where(eq(payments.id, payment.id));
+    return { provider: 'paymob', method, paymentStatus: 'pending', ...result };
+  }
+
+  /**
+   * Paymob Transaction Processed callback — the only path that marks a
+   * Paymob payment PAID. HMAC-verified; amount and currency re-checked
+   * against our order before anything changes.
+   */
+  async handlePaymobCallback(body: { type?: string; obj?: Record<string, any> }, hmac?: string) {
+    const obj = body?.obj;
+    if (!obj || body.type !== 'TRANSACTION') return { received: true, ignored: 'not a transaction' };
+    if (!this.paymob.verifyCallback(obj, hmac)) {
+      this.logger.warn('Paymob callback HMAC verification failed');
+      throw new BadRequestException('Invalid HMAC');
+    }
+    const paymobOrderId = String(obj.order?.id ?? '');
+    const [payment] = await this.db
+      .select()
+      .from(payments)
+      .where(eq(payments.providerIntentId, paymobOrderId))
+      .limit(1);
+    if (!payment) return { received: true, ignored: 'unknown paymob order' };
+    if (obj.amount_cents !== payment.amountMinor || obj.currency !== 'EGP') {
+      this.logger.warn(`Paymob amount mismatch for payment ${payment.id}`);
+      throw new BadRequestException('Amount mismatch');
+    }
+    if (obj.success === true && !obj.is_refunded && !obj.is_voided) {
+      await this.db
+        .update(payments)
+        .set({ providerTransactionId: String(obj.id) })
+        .where(eq(payments.id, payment.id));
+      await this.markPaid(payment.orderId, paymobOrderId);
+    } else if (obj.is_refunded || obj.is_voided) {
+      await this.db
+        .update(payments)
+        .set({ status: 'REFUNDED' })
+        .where(eq(payments.id, payment.id));
+    } else if (obj.pending === true) {
+      // e.g. Fawry code issued, waiting for cash payment — stays PENDING.
+      await this.db
+        .update(payments)
+        .set({ providerTransactionId: String(obj.id) })
+        .where(eq(payments.id, payment.id));
+    } else {
+      await this.db
+        .update(payments)
+        .set({ status: 'FAILED', failureReason: String(obj.data?.message ?? 'declined') })
+        .where(eq(payments.id, payment.id));
+      await this.notifyCustomer(payment.orderId, 'payment.failed', 'Payment failed — please retry');
+    }
+    return { received: true };
   }
 
   async paymentStatus(user: AuthenticatedUser, orderId: string) {
@@ -210,6 +318,19 @@ export class PaymentsService {
       .where(eq(payments.orderId, orderId))
       .limit(1);
     if (!payment || payment.status !== 'PAID' || !payment.providerIntentId) return;
+    if (payment.provider === 'paymob') {
+      if (!payment.providerTransactionId) return;
+      try {
+        await this.paymob.refund(payment.providerTransactionId, payment.amountMinor);
+        await this.db
+          .update(payments)
+          .set({ status: 'REFUNDED' })
+          .where(eq(payments.id, payment.id));
+      } catch (error) {
+        this.logger.error(`Paymob refund failed for order ${orderId}: ${(error as Error).message}`);
+      }
+      return;
+    }
     if (!this.configured) {
       this.logger.warn(`Order ${orderId} cancelled after payment but Stripe is not configured`);
       return;

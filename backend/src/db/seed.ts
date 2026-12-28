@@ -75,6 +75,22 @@ async function main() {
     userIds[demo.role] = user.id;
   }
 
+  await db
+    .insert(schema.riderProfiles)
+    .values({
+      userId: userIds.RIDER,
+      fleetType: 'PLATFORM',
+      isAvailable: true,
+      maxActiveOrders: 2,
+      lastLatitude: 30.062,
+      lastLongitude: 31.22,
+      lastLocationAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: schema.riderProfiles.userId,
+      set: { isAvailable: true, lastLatitude: 30.062, lastLongitude: 31.22 },
+    });
+
   for (const r of data.restaurants) {
     await db
       .insert(schema.restaurants)
@@ -150,6 +166,45 @@ async function main() {
       })
       .onConflictDoNothing();
   }
+
+  // Phase 3 demo: add-on groups on Cairo Grill House koshary + a discount.
+  const { eq } = await import('drizzle-orm');
+  const existingGroups = await db
+    .select()
+    .from(schema.addonGroups)
+    .where(eq(schema.addonGroups.restaurantId, 'rest_1'));
+  if (existingGroups.length === 0) {
+  const [extras] = await db
+    .insert(schema.addonGroups)
+    .values({ restaurantId: 'rest_1', name: 'Extras', isRequired: false, minSelect: 0, maxSelect: 3 })
+    .returning();
+  const [drink] = await db
+    .insert(schema.addonGroups)
+    .values({ restaurantId: 'rest_1', name: 'Drink', isRequired: false, minSelect: 0, maxSelect: 1 })
+    .returning();
+  await db.insert(schema.addonOptions).values([
+    { groupId: extras.id, name: 'Extra onion', priceDeltaMinor: toMinor(5) },
+    { groupId: extras.id, name: 'Extra tomato sauce', priceDeltaMinor: toMinor(7) },
+    { groupId: extras.id, name: 'Extra lentils', priceDeltaMinor: toMinor(10) },
+    { groupId: drink.id, name: 'Pepsi', priceDeltaMinor: toMinor(15) },
+    { groupId: drink.id, name: 'Cola', priceDeltaMinor: toMinor(15) },
+    { groupId: drink.id, name: 'No drink', priceDeltaMinor: 0 },
+  ]);
+  await db.insert(schema.menuItemAddonGroups).values([
+    { menuItemId: 'item_101', groupId: extras.id },
+    { menuItemId: 'item_101', groupId: drink.id },
+  ]).onConflictDoNothing();
+  }
+  await db
+    .update(schema.menuItems)
+    .set({ discountPercent: 20 })
+    .where(eq(schema.menuItems.id, 'item_104'));
+
+  await db.insert(schema.subscriptionPlans).values([
+    { id: 'free', name: 'Free', priceMinor: 0, periodDays: 30, maxMenuItems: 20, maxRestaurantRiders: 2, promoted: false, sortOrder: 1, description: 'Start selling: up to 20 menu items and 2 of your own riders.' },
+    { id: 'pro', name: 'Pro', priceMinor: toMinor(299), periodDays: 30, maxMenuItems: 100, maxRestaurantRiders: 10, promoted: true, sortOrder: 2, description: 'Promoted placement on the home page, up to 100 items and 10 riders.' },
+    { id: 'premium', name: 'Premium', priceMinor: toMinor(599), periodDays: 30, maxMenuItems: null, maxRestaurantRiders: null, promoted: true, sortOrder: 3, description: 'Top promoted placement, unlimited menu items and riders.' },
+  ]).onConflictDoNothing();
 
   await pool.end();
   console.log('Seed complete: 4 demo users, 4 restaurants, 24 menu items, 12 offers, 3 promo codes.');

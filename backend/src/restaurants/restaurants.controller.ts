@@ -12,9 +12,24 @@ export class RestaurantsController {
     return this.restaurants.list();
   }
 
+  @Get('offers')
+  activeOffers() {
+    return this.restaurants.activeOffers();
+  }
+
+  @Get('most-ordered')
+  mostOrdered() {
+    return this.restaurants.mostOrdered();
+  }
+
   @Get(':id')
   byId(@Param('id') id: string) {
     return this.restaurants.byId(id);
+  }
+
+  @Get('menu-items/:itemId/ratings')
+  itemRatings(@Param('itemId') itemId: string) {
+    return this.restaurants.itemRatings(itemId);
   }
 
   @Get(':id/reviews')

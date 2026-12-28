@@ -94,11 +94,13 @@ export const RESTAURANTS = [
   },
 ]
 
-export const STATUS_FLOW = ["placed", "confirmed", "preparing", "on_the_way", "delivered"]
+export const STATUS_FLOW = ["placed", "confirmed", "preparing", "ready_for_pickup", "on_the_way", "delivered"]
 export const STATUS_LABELS = {
   placed: "Placed",
   confirmed: "Confirmed",
   preparing: "Preparing",
+  ready_for_pickup: "Ready for pickup",
+  cancelled: "Cancelled",
   on_the_way: "On the way",
   delivered: "Delivered",
 }
@@ -106,11 +108,14 @@ export const STATUS_COLORS = {
   placed: "#6b6660",
   confirmed: "#5b8dd9",
   preparing: "#f5a623",
+  ready_for_pickup: "#e67e22",
+  cancelled: "#e63946",
   on_the_way: "#9b59b6",
   delivered: "#4caf7d",
   Placed: "#6b6660",
   Confirmed: "#5b8dd9",
   Preparing: "#f5a623",
+  "Ready for pickup": "#e67e22",
   "On the way": "#9b59b6",
   Delivered: "#4caf7d",
 }
@@ -118,11 +123,14 @@ export const STATUS_EMOJI = {
   placed: "📋",
   confirmed: "✅",
   preparing: "👨‍🍳",
+  ready_for_pickup: "🛎️",
+  cancelled: "❌",
   on_the_way: "🚴",
   delivered: "🏠",
   Placed: "📋",
   Confirmed: "✅",
   Preparing: "👨‍🍳",
+  "Ready for pickup": "🛎️",
   "On the way": "🚴",
   Delivered: "🏠",
 }

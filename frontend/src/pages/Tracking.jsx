@@ -32,6 +32,11 @@ export default function Tracking() {
     socket.on("delivery.location", (event) => {
       if (event.orderId === selected.id) setRiderLocation(event);
     });
+    socket.on("delivery.assigned", (event) => {
+      if (event.orderId !== selected.id) return;
+      setActiveOrder((prev) => (prev && prev.id === event.orderId ? { ...prev, riderAssigned: true, deliveryStatus: "assigned" } : prev));
+      showSuccess("A rider has been assigned to your order 🚴");
+    });
     return () => socket.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
@@ -58,6 +63,9 @@ export default function Tracking() {
         case 'preparing':
           showInfo('Preparing your food 🍳');
           break;
+        case 'ready_for_pickup':
+          showInfo('Ready for pickup 🛎️');
+          break;
         case 'on_the_way':
           showInfo('On the way 🚴‍♂️');
           break;
@@ -78,6 +86,39 @@ export default function Tracking() {
         <p style={{ color: "var(--text2)", marginTop: -20, marginBottom: 24 }}>
           🚴 Rider location: {riderLocation.lat.toFixed(4)}, {riderLocation.lng.toFixed(4)}
         </p>
+      )}
+
+      {/* Dispatch state: who has the order right now */}
+      {selected.status !== "delivered" && selected.status !== "cancelled" && (
+        <div style={{
+          background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: "var(--radius)",
+          padding: "16px 20px", marginBottom: 20, display: "flex", gap: 14, alignItems: "center"
+        }}>
+          <span style={{ fontSize: 30 }}>{selected.riderAssigned ? "🚴" : "🔎"}</span>
+          <div>
+            <div style={{ fontWeight: 700 }}>
+              {selected.riderAssigned
+                ? "Rider assigned"
+                : selected.status === "ready_for_pickup"
+                  ? "Finding your rider…"
+                  : "Rider will be assigned when your food is ready"}
+            </div>
+            <div style={{ color: "var(--text2)", fontSize: 13 }}>
+              {selected.riderAssigned
+                ? "Your rider is handling this delivery and their live location appears here."
+                : "Mazboot automatically offers your order to the nearest available rider."}
+              {riderLocation && selected.restaurantLat != null && (() => {
+                const rad = (d) => (d * Math.PI) / 180;
+                const dLat = rad(selected.restaurantLat - riderLocation.lat);
+                const dLng = rad(selected.restaurantLng - riderLocation.lng);
+                const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(riderLocation.lat)) * Math.cos(rad(selected.restaurantLat)) * Math.sin(dLng / 2) ** 2;
+                const km = 6371 * 2 * Math.asin(Math.sqrt(h));
+                const mins = Math.max(1, Math.round((km / 25) * 60));
+                return ` Rider is ${km.toFixed(1)} km from the restaurant (~${mins} min).`;
+              })()}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Status card */}
@@ -113,7 +154,7 @@ export default function Tracking() {
                 }}>
                   {i <= si ? "✓" : ""}
                 </div>
-                <div style={{ fontSize: 10, color: i <= si ? "var(--text)" : "var(--text3)", lineHeight: 1.3, maxWidth: 60, margin: "0 auto" }}>{s}</div>
+                <div style={{ fontSize: 10, color: i <= si ? "var(--text)" : "var(--text3)", lineHeight: 1.3, maxWidth: 60, margin: "0 auto" }} >{STATUS_LABELS[s] || s}</div>
               </div>
             ))}
           </div>

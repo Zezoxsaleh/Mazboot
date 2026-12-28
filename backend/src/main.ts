@@ -4,17 +4,24 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import fastifyCookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import { join } from 'path';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ trustProxy: true }),
+    new FastifyAdapter({ trustProxy: true, bodyLimit: 4 * 1024 * 1024 }),
     { rawBody: true }, // Stripe webhook signature needs the raw body
   );
   const config = app.get(ConfigService);
 
   await app.register(fastifyCookie);
+  await app.register(fastifyStatic, {
+    root: join(process.cwd(), 'uploads'),
+    prefix: '/uploads/',
+    decorateReply: false,
+  });
   app.enableCors({
     origin: (config.get<string>('CORS_ORIGIN') ?? 'http://localhost:5173')
       .split(',')

@@ -94,6 +94,7 @@ export const createOrder = async (userId, order) => {
           ...(item.isOffer ? { offerId: item.id } : { menuItemId: item.id }),
           quantity: item.qty || 1,
           options: item.selections || undefined,
+          addonOptionIds: item.addonOptionIds?.length ? item.addonOptionIds : undefined,
         })),
         address: [info.address, info.city].filter(Boolean).join(", "),
         phone: info.phone,

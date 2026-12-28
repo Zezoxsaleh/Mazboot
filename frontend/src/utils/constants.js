@@ -2,6 +2,7 @@ export const ORDER_STATUS = {
   Placed: "placed",
   Confirmed: "confirmed",
   Preparing: "preparing",
+  ReadyForPickup: "ready_for_pickup",
   OnTheWay: "on_the_way",
   Delivered: "delivered",
   Cancelled: "cancelled",
@@ -15,7 +16,8 @@ export const ORDER_STATUS = {
 export const STATUS_FLOW = {
   placed: ["confirmed"],
   confirmed: ["preparing"],
-  preparing: ["on_the_way"],
+  preparing: ["ready_for_pickup"],
+  ready_for_pickup: ["on_the_way"],
   on_the_way: ["delivered"],
   delivered: [],
   cancelled: [],

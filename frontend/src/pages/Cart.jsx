@@ -41,13 +41,16 @@ export default function Cart() {
 )}</span>
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 600, marginBottom: 2 }}>{item.name}</div>
+              {item.addonNames?.length > 0 && (
+                <div style={{ color: "var(--text2)", fontSize: 12, marginBottom: 2 }}>+ {item.addonNames.join(", ")}</div>
+              )}
               <div style={{ fontSize: 13, color: "var(--text2)" }}>{item.price} EGP × {item.qty} = <strong style={{ color: "var(--amber)" }}>{item.price * item.qty} EGP</strong></div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <button onClick={() => updateQty(item.id, -1)} style={{ background: "var(--bg3)", border: "1px solid var(--border)", color: "var(--text)", width: 32, height: 32, borderRadius: 8, cursor: "pointer", fontSize: 16 }}>−</button>
+              <button onClick={() => updateQty(item.cartKey ?? item.id, -1)} style={{ background: "var(--bg3)", border: "1px solid var(--border)", color: "var(--text)", width: 32, height: 32, borderRadius: 8, cursor: "pointer", fontSize: 16 }}>−</button>
               <span style={{ fontWeight: 700, minWidth: 20, textAlign: "center" }}>{item.qty}</span>
-              <button onClick={() => updateQty(item.id, 1)} style={{ background: "var(--bg3)", border: "1px solid var(--border)", color: "var(--text)", width: 32, height: 32, borderRadius: 8, cursor: "pointer", fontSize: 16 }}>+</button>
-              <button onClick={() => removeFromCart(item.id)} style={{ background: "none", border: "none", color: "var(--red)", cursor: "pointer", fontSize: 16, marginLeft: 4 }}>✕</button>
+              <button onClick={() => updateQty(item.cartKey ?? item.id, 1)} style={{ background: "var(--bg3)", border: "1px solid var(--border)", color: "var(--text)", width: 32, height: 32, borderRadius: 8, cursor: "pointer", fontSize: 16 }}>+</button>
+              <button onClick={() => removeFromCart(item.cartKey ?? item.id)} style={{ background: "none", border: "none", color: "var(--red)", cursor: "pointer", fontSize: 16, marginLeft: 4 }}>✕</button>
             </div>
           </div>
         ))}

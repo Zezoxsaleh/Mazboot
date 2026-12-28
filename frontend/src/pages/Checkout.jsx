@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext'
 import { useCart } from '../context/CartContext'
 import { useNotification } from '../context/NotificationContext'
 import Btn from '../components/Button'
-import { stripeEnabled, getStripe, createPaymentIntent } from '../api/payments'
+import { stripeEnabled, getStripe, createPaymentIntent, fetchPaymentMethods, initiatePaymob } from '../api/payments'
 
 export default function Checkout() {
   const { placeOrder, user, authReady, promoCode, setPromoCode, discount, promoError, applyPromo, clearPromo } = useApp();
@@ -18,6 +18,10 @@ export default function Checkout() {
   const stripeRef = useRef(null);
   const elementsRef = useRef(null);
   const [stripeReady, setStripeReady] = useState(false);
+  const [methods, setMethods] = useState(null);
+  const [fawryCode, setFawryCode] = useState(null);
+  useEffect(() => { fetchPaymentMethods().then(setMethods).catch(() => setMethods(null)); }, []);
+  const paymob = methods?.paymob ?? { card: false, wallet: false, fawry: false };
 
   const handleApplyPromo = async () => {
     try {
@@ -37,7 +41,8 @@ export default function Checkout() {
       cardNumber: '',
       expiry: '',
       cvv: '',
-      walletType: ''
+      walletType: '',
+      walletPhone: ''
     }
   });
 
@@ -92,6 +97,28 @@ export default function Checkout() {
         phone: data.phone,
         ...paymentInfo
       });
+
+      if (createdOrder?.id && paymob[data.paymentMethod]) {
+        // Paymob: card/wallet redirect to the hosted page; Fawry shows a code.
+        // The order is marked paid only by Paymob's verified callback.
+        try {
+          const result = await initiatePaymob(createdOrder.id, data.walletPhone || data.phone);
+          clearCart();
+          if (result.referenceCode) {
+            setFawryCode(result.referenceCode);
+            showSuccess('Order placed — pay with your Fawry code ✅');
+            return;
+          }
+          showSuccess('Redirecting to secure payment…');
+          window.location.href = result.redirectUrl;
+          return;
+        } catch (error) {
+          showError(`Could not start payment: ${error.message}. Your order is saved — retry from My Orders.`);
+          clearCart();
+          navigate('/orders');
+          return;
+        }
+      }
 
       if (stripeEnabled && data.paymentMethod === 'card' && createdOrder?.id) {
         // Order exists as payment-pending; confirm the card with Stripe.
@@ -169,7 +196,7 @@ export default function Checkout() {
             <div style={{ display: 'grid', gap: 12 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input type="radio" {...register("paymentMethod")} value="card" />
-                <span>Credit/Debit Card</span>
+                <span>Credit/Debit Card{paymob.card ? ' (incl. Meeza, via Paymob)' : ''}</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input type="radio" {...register("paymentMethod")} value="cash" />
@@ -177,18 +204,42 @@ export default function Checkout() {
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input type="radio" {...register("paymentMethod")} value="wallet" />
-                <span>Digital Wallet</span>
+                <span>Mobile Wallet — Vodafone Cash / Orange Cash / e&amp; money{paymob.wallet ? ' (via Paymob)' : ''}</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="radio" {...register("paymentMethod")} value="fawry" />
+                <span>Fawry — pay cash with a reference code{paymob.fawry ? '' : ' (not configured yet)'}</span>
               </label>
             </div>
 
-            {selectedPaymentMethod === 'card' && stripeEnabled && (
+            {selectedPaymentMethod === 'wallet' && (
+              <div style={{ marginTop: 16 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text2)' }}>
+                  Wallet number (Vodafone Cash etc.)
+                  <input {...register("walletPhone")} placeholder="01012345678" style={inputStyle} />
+                </label>
+                <p style={{ color: 'var(--text3)', fontSize: 12, marginTop: 8 }}>You will be redirected to confirm the payment from your wallet.</p>
+              </div>
+            )}
+            {selectedPaymentMethod === 'fawry' && (
+              <p style={{ color: 'var(--text3)', fontSize: 12, marginTop: 16 }}>After placing the order you get a Fawry reference code — pay it at any Fawry outlet and your order is confirmed automatically.</p>
+            )}
+            {fawryCode && (
+              <div style={{ marginTop: 20, padding: 16, borderRadius: 12, border: '1px solid var(--amber)', background: 'var(--amber-glow)', textAlign: 'center' }}>
+                <div style={{ fontSize: 13, color: 'var(--text2)' }}>Your Fawry payment code</div>
+                <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '0.12em', margin: '6px 0' }}>{fawryCode}</div>
+                <div style={{ fontSize: 12, color: 'var(--text3)' }}>Pay at any Fawry outlet. The order confirms once payment arrives.</div>
+                <Btn style={{ marginTop: 12 }} onClick={() => navigate('/orders')}>Go to My Orders</Btn>
+              </div>
+            )}
+            {selectedPaymentMethod === 'card' && stripeEnabled && !paymob.card && (
               <>
                 <h2 style={{ margin: '32px 0 18px', fontFamily: "'Playfair Display', serif", fontSize: 20 }}>Card Payment</h2>
                 <div ref={cardElementRef} style={{ ...inputStyle, padding: '14px 12px' }} />
                 <p style={{ color: 'var(--text3)', fontSize: 12, marginTop: 8 }}>Secured by Stripe. Test card: 4242 4242 4242 4242, any future expiry, any CVC.</p>
               </>
             )}
-            {selectedPaymentMethod === 'card' && !stripeEnabled && (
+            {selectedPaymentMethod === 'card' && !stripeEnabled && !paymob.card && (
               <>
                 <h2 style={{ margin: '32px 0 18px', fontFamily: "'Playfair Display', serif", fontSize: 20 }}>Payment Info</h2>
                 <div style={{ display: 'grid', gap: 14 }}>

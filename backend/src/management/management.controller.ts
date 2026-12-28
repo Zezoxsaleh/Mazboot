@@ -3,6 +3,8 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import { JwtAuthGuard, Roles, RolesGuard } from '../auth/guards';
 import {
+  AddonGroupDto,
+  AssignRiderDto,
   AssignOwnerDto,
   CreateRestaurantDto,
   MenuItemDto,
@@ -11,7 +13,9 @@ import {
   ReviewDto,
   SetRestaurantStatusDto,
   SetUserStatusDto,
+  SubscribeDto,
   UpdateRestaurantDto,
+  UploadImageDto,
 } from './dto';
 import { ManagementService } from './management.service';
 
@@ -59,6 +63,30 @@ export class ManagementController {
     return this.management.deleteMenuItem(req.user!, id, itemId);
   }
 
+  @Get('owner/restaurants/:id/addon-groups')
+  @Roles('OWNER', 'ADMIN')
+  listAddonGroups(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.listAddonGroups(req.user!, id);
+  }
+
+  @Post('owner/restaurants/:id/addon-groups')
+  @Roles('OWNER', 'ADMIN')
+  createAddonGroup(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: AddonGroupDto) {
+    return this.management.createAddonGroup(req.user!, id, dto);
+  }
+
+  @Delete('owner/restaurants/:id/addon-groups/:groupId')
+  @Roles('OWNER', 'ADMIN')
+  deleteAddonGroup(@Req() req: FastifyRequest, @Param('id') id: string, @Param('groupId') groupId: string) {
+    return this.management.deleteAddonGroup(req.user!, id, groupId);
+  }
+
+  @Post('owner/uploads/image')
+  @Roles('OWNER', 'ADMIN')
+  uploadImage(@Req() req: FastifyRequest, @Body() dto: UploadImageDto) {
+    return this.management.uploadImage(req.user!, dto.dataUrl);
+  }
+
   @Post('owner/restaurants/:id/offers')
   @Roles('OWNER', 'ADMIN')
   addOffer(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: OfferDto) {
@@ -75,6 +103,59 @@ export class ManagementController {
   @Roles('OWNER', 'ADMIN')
   deleteOffer(@Req() req: FastifyRequest, @Param('id') id: string, @Param('offerId') offerId: string) {
     return this.management.deleteOffer(req.user!, id, offerId);
+  }
+
+  @Get('subscription-plans')
+  listPlans() {
+    return this.management.listPlans();
+  }
+
+  @Get('owner/restaurants/:id/subscription')
+  @Roles('OWNER', 'ADMIN')
+  subscription(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.subscription(req.user!, id);
+  }
+
+  @Post('owner/restaurants/:id/subscription')
+  @Roles('OWNER', 'ADMIN')
+  subscribe(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: SubscribeDto) {
+    return this.management.subscribe(req.user!, id, dto.planId);
+  }
+
+  @Delete('owner/restaurants/:id/subscription')
+  @Roles('OWNER', 'ADMIN')
+  cancelSubscription(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.cancelSubscription(req.user!, id);
+  }
+
+  @Get('owner/restaurants/:id/riders')
+  @Roles('OWNER', 'ADMIN')
+  listRiders(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.listRestaurantRiders(req.user!, id);
+  }
+
+  @Post('owner/restaurants/:id/riders')
+  @Roles('OWNER', 'ADMIN')
+  assignRider(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: AssignRiderDto) {
+    return this.management.assignRestaurantRider(req.user!, id, dto.email);
+  }
+
+  @Delete('owner/restaurants/:id/riders/:riderUserId')
+  @Roles('OWNER', 'ADMIN')
+  removeRider(@Req() req: FastifyRequest, @Param('id') id: string, @Param('riderUserId') riderUserId: string) {
+    return this.management.removeRestaurantRider(req.user!, id, riderUserId);
+  }
+
+  @Get('owner/restaurants/:id/reports/summary')
+  @Roles('OWNER', 'ADMIN')
+  salesSummary(@Req() req: FastifyRequest, @Param('id') id: string, @Query('days') days?: string) {
+    return this.management.salesSummary(req.user!, id, Math.min(90, Math.max(1, Number(days) || 30)));
+  }
+
+  @Get('owner/restaurants/:id/insights')
+  @Roles('OWNER', 'ADMIN')
+  insights(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.insights(req.user!, id);
   }
 
   @Get('owner/restaurants/:id/reports/monthly')
@@ -136,6 +217,22 @@ export class ManagementController {
   @Roles('CUSTOMER')
   addReview(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: ReviewDto) {
     return this.management.addReview(req.user!, id, dto);
+  }
+
+  @Get('restaurants/:id/rating-eligibility')
+  @Roles('CUSTOMER')
+  ratingEligibility(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.ratingEligibility(req.user!, id);
+  }
+
+  @Post('menu-items/:itemId/ratings')
+  @Roles('CUSTOMER')
+  addItemRating(
+    @Req() req: FastifyRequest,
+    @Param('itemId') itemId: string,
+    @Body() dto: ReviewDto,
+  ) {
+    return this.management.addItemRating(req.user!, itemId, dto);
   }
 
   @Post('ratings')

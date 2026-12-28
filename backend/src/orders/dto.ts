@@ -36,6 +36,11 @@ export class OrderItemDto {
   @IsOptional()
   @IsObject()
   options?: Record<string, unknown>;
+
+  @ApiProperty({ required: false, type: [String], description: 'Selected add-on option ids' })
+  @IsOptional()
+  @IsArray()
+  addonOptionIds?: string[];
 }
 
 export class CreateOrderDto {
@@ -60,9 +65,9 @@ export class CreateOrderDto {
   @Length(7, 20)
   phone!: string;
 
-  @ApiProperty({ enum: ['card', 'wallet', 'cash'] })
-  @IsEnum(['card', 'wallet', 'cash'])
-  paymentMethod!: 'card' | 'wallet' | 'cash';
+  @ApiProperty({ enum: ['card', 'wallet', 'cash', 'fawry'] })
+  @IsEnum(['card', 'wallet', 'cash', 'fawry'])
+  paymentMethod!: 'card' | 'wallet' | 'cash' | 'fawry';
 
   @ApiProperty({ required: false, example: 'WELCOME10' })
   @IsOptional()
@@ -78,9 +83,9 @@ export class CreateOrderDto {
 
 export class UpdateOrderStatusDto {
   @ApiProperty({
-    enum: ['placed', 'confirmed', 'preparing', 'on_the_way', 'delivered', 'cancelled'],
+    enum: ['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'on_the_way', 'delivered', 'cancelled'],
   })
-  @IsEnum(['placed', 'confirmed', 'preparing', 'on_the_way', 'delivered', 'cancelled'])
+  @IsEnum(['placed', 'confirmed', 'preparing', 'ready_for_pickup', 'on_the_way', 'delivered', 'cancelled'])
   status!: string;
 }
 

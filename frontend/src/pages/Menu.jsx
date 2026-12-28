@@ -5,8 +5,9 @@ import { useApp } from '../context/AppContext'
 import { useCart } from '../context/CartContext'
 import  Badge   from '../components/Badge.jsx'
 import  Btn  from '../components/Button'
-import { fetchRestaurantById, submitReview } from '../api/restaurants'
+import { fetchRestaurantById, submitReview, fetchReviews, fetchRatingEligibility, submitItemRating } from '../api/restaurants'
 import { OFFERS } from '../data/offers'
+import { resolveImage } from '../api/config'
 
  export default function Menu() {
   const { id } = useParams();
@@ -23,13 +24,19 @@ import { OFFERS } from '../data/offers'
   const [reviewError, setReviewError] = useState("");
   const [reviews, setReviews] = useState([]);
   const [offerSelections, setOfferSelections] = useState({});
+  const [eligibility, setEligibility] = useState(null);
 
   useEffect(() => {
     const loadRestaurant = async () => {
       try {
         const data = await fetchRestaurantById(id);
         setRestaurant(data);
-        setReviews(data?.reviews || []);
+        const [reviewRows, elig] = await Promise.all([
+          fetchReviews(id).catch(() => data?.reviews || []),
+          user ? fetchRatingEligibility(id).catch(() => null) : Promise.resolve(null),
+        ]);
+        setReviews(reviewRows || []);
+        setEligibility(elig);
       } catch (error) {
         console.error('Failed to load restaurant:', error);
         setError(error.message || 'Failed to load restaurant details.');
@@ -38,7 +45,8 @@ import { OFFERS } from '../data/offers'
       }
     };
     loadRestaurant();
-  }, [id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, user?.email]);
 
   const userReview = user ? reviews.find(r => r.user === user.name) : null;
 
@@ -95,17 +103,10 @@ import { OFFERS } from '../data/offers'
       return;
     }
 
-    const nextReview = {
-      id: Date.now(),
-      user: user.name,
-      rating: reviewRating,
-      text: reviewText.trim(),
-      date: new Date().toLocaleDateString(),
-    };
-
     try {
-      const updatedReviews = await submitReview(restaurant.id, nextReview);
-      setReviews(updatedReviews);
+      await submitReview(restaurant.id, { rating: reviewRating, comment: reviewText.trim() });
+      setReviews(await fetchReviews(restaurant.id));
+      setEligibility(await fetchRatingEligibility(restaurant.id).catch(() => eligibility));
       setReviewText("");
       setReviewRating(5);
       setReviewError("");
@@ -113,6 +114,17 @@ import { OFFERS } from '../data/offers'
       console.error('Failed to submit review:', error);
       setReviewError(error.message || "Failed to submit review. Please try again.");
     }
+  };
+
+  const handleRateItem = async (item, rating, comment) => {
+    const result = await submitItemRating(item.id, rating, comment);
+    setRestaurant((prev) => ({
+      ...prev,
+      items: prev.items.map((i) => i.id === item.id
+        ? { ...i, rating: result.itemRatingAverage ?? i.rating, ratingCount: result.itemRatingCount ?? i.ratingCount }
+        : i),
+    }));
+    setEligibility(await fetchRatingEligibility(restaurant.id).catch(() => eligibility));
   };
 
   console.log('ID:', restaurant.id, '| type:', typeof restaurant.id);
@@ -167,8 +179,11 @@ console.log('Match:', OFFERS[restaurant.id]);
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16, marginBottom: 48 }}>
         {filtered.map((item, i) => (
           <MenuItem key={item.id} item={item} qtyInCart={cartItems[item.id] || 0}
-            onAdd={() => addToCart(restaurant.id, item)}
+            onAdd={(addons) => addToCart(restaurant.id, item, addons, restaurant.name)}
             delay={i * 0.05}
+            eligibility={eligibility?.items?.find((e) => e.menuItemId === item.id)}
+            signedIn={Boolean(user)}
+            onRate={(rating, comment) => handleRateItem(item, rating, comment)}
           />
         ))}
       </div>
@@ -377,17 +392,17 @@ console.log('Match:', OFFERS[restaurant.id]);
           <textarea
             value={reviewText}
             onChange={e => setReviewText(e.target.value)}
-            placeholder={user ? (userReview ? "You already reviewed this restaurant." : "Share your experience...") : "Sign in to leave a review"}
+            placeholder={user ? (userReview || eligibility?.alreadyReviewedRestaurant ? "You already reviewed this restaurant." : eligibility && !eligibility.canReviewRestaurant ? `Try ${eligibility.requiredDistinctItems} different items to unlock restaurant rating (${eligibility.distinctDeliveredItems}/${eligibility.requiredDistinctItems} tried)` : "Share your experience...") : "Sign in to leave a review"}
             rows={5}
-            disabled={!!userReview}
+            disabled={!!userReview || Boolean(eligibility && !eligibility.canReviewRestaurant)}
             style={{
               width: "100%", background: "var(--bg3)", border: "1px solid var(--border)", borderRadius: 14,
               padding: "14px 16px", color: "var(--text)", resize: "vertical", fontSize: 14,
             }}
           />
           {reviewError && <div style={{ marginTop: 12, color: "#f87171", fontSize: 13 }}>{reviewError}</div>}
-          <Btn onClick={handleSubmitReview} size="sm" style={{ width: "100%", marginTop: 18 }} disabled={!!userReview}>
-            {user ? (userReview ? "Review Submitted" : "Submit Review") : "Sign in to review"}
+          <Btn onClick={handleSubmitReview} size="sm" style={{ width: "100%", marginTop: 18 }} disabled={!!userReview || Boolean(eligibility && !eligibility.canReviewRestaurant)}>
+            {user ? (userReview || eligibility?.alreadyReviewedRestaurant ? "Review Submitted ✓" : eligibility && !eligibility.canReviewRestaurant ? `🔒 Try ${eligibility.requiredDistinctItems} items to rate (${eligibility.distinctDeliveredItems}/${eligibility.requiredDistinctItems})` : "Submit Review") : "Sign in to review"}
           </Btn>
           {userReview && <div style={{ marginTop: 12, color: "var(--text2)", fontSize: 13 }}>You already posted a review as {user.name}.</div>}
         </div>
@@ -401,10 +416,11 @@ console.log('Match:', OFFERS[restaurant.id]);
               <div key={review.id} style={{ marginBottom: 18, borderBottom: "1px solid var(--border)", paddingBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                   <span style={{ fontWeight: 700 }}>{review.user}</span>
+                  {review.verifiedPurchase && <span style={{ fontSize: 11, color: "var(--green)", border: "1px solid var(--green)", borderRadius: 999, padding: "1px 7px" }}>✓ Verified buyer</span>}
                   <span style={{ color: "var(--amber)" }}>{'★'.repeat(review.rating)}</span>
                 </div>
-                <div style={{ color: "var(--text2)", fontSize: 12, marginBottom: 10 }}>{review.date}</div>
-                <p style={{ margin: 0, color: "var(--text)", lineHeight: 1.6 }}>{review.text}</p>
+                <div style={{ color: "var(--text2)", fontSize: 12, marginBottom: 10 }}>{review.date || (review.createdAt ? new Date(review.createdAt).toLocaleDateString() : '')}</div>
+                <p style={{ margin: 0, color: "var(--text)", lineHeight: 1.6 }}>{review.text || review.comment}</p>
               </div>
             ))
           )}
@@ -414,8 +430,41 @@ console.log('Match:', OFFERS[restaurant.id]);
   );
 }
 
-function MenuItem({ item, qtyInCart, onAdd, delay }) {
+function MenuItem({ item, qtyInCart, onAdd, delay, eligibility, signedIn, onRate }) {
   const [hovered, setHovered] = useState(false);
+  const [stars, setStars] = useState(5);
+  const [comment, setComment] = useState("");
+  const [rateError, setRateError] = useState("");
+  const [ratingBusy, setRatingBusy] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [selectedAddons, setSelectedAddons] = useState([]);
+  const addonGroups = item.addonGroups ?? [];
+  const toggleAddon = (group, option) => {
+    setSelectedAddons(prev => {
+      const inGroup = prev.filter(a => group.options.some(o => o.id === a.id));
+      if (prev.some(a => a.id === option.id)) return prev.filter(a => a.id !== option.id);
+      if (group.maxSelect === 1) return [...prev.filter(a => !inGroup.includes(a)), option];
+      if (inGroup.length >= group.maxSelect) return prev;
+      return [...prev, option];
+    });
+  };
+  const addonsValid = addonGroups.every(g =>
+    selectedAddons.filter(a => g.options.some(o => o.id === a.id)).length >= g.minSelect);
+  const handleAdd = () => {
+    if (addonGroups.length > 0 && !pickerOpen) { setPickerOpen(true); return; }
+    if (!addonsValid) return;
+    onAdd(selectedAddons);
+    setPickerOpen(false);
+    setSelectedAddons([]);
+  };
+  const submitRating = async () => {
+    try {
+      setRatingBusy(true); setRateError("");
+      await onRate(stars, comment.trim());
+      setComment("");
+    } catch (e) { setRateError(e.message || "Could not submit rating."); }
+    finally { setRatingBusy(false); }
+  };
   return (
     <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} style={{
       background: "var(--bg2)", border: `1px solid ${hovered ? "var(--amber)" : "var(--border)"}`,
@@ -425,7 +474,7 @@ function MenuItem({ item, qtyInCart, onAdd, delay }) {
     }}>
       <span style={{ fontSize: 40, lineHeight: 1 }}>{item.image ? (
   <img
-    src={item.image}
+    src={resolveImage(item.image)}
     alt={item.name}
     style={{ width: 100, height: 100, objectFit: "cover", borderRadius: 8 }}
   />
@@ -435,13 +484,66 @@ function MenuItem({ item, qtyInCart, onAdd, delay }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 4 }}>
           <h4 style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.3 }}>{item.name}</h4>
-          <span style={{ color: "var(--amber)", fontWeight: 700, fontSize: 15, whiteSpace: "nowrap", marginLeft: 8 }}>{item.price} EGP</span>
+          <span style={{ whiteSpace: "nowrap", marginLeft: 8, textAlign: "right" }}>
+            {item.discountPercent > 0 && (
+              <span style={{ display: "block", fontSize: 11, color: "var(--green)", fontWeight: 700 }}>-{item.discountPercent}%</span>
+            )}
+            <span style={{ color: "var(--amber)", fontWeight: 700, fontSize: 15 }}>{item.price} EGP</span>
+            {item.originalPrice && (
+              <span style={{ display: "block", fontSize: 11, color: "var(--text3)", textDecoration: "line-through" }}>{item.originalPrice} EGP</span>
+            )}
+          </span>
         </div>
-        <p style={{ fontSize: 13, color: "var(--text3)", marginBottom: 12, lineHeight: 1.5 }}>{item.desc}</p>
+        <p style={{ fontSize: 13, color: "var(--text3)", marginBottom: 8, lineHeight: 1.5 }}>{item.desc}</p>
+        <div style={{ fontSize: 12, color: "var(--text2)", marginBottom: 10 }}>
+          {item.ratingCount > 0 ? <>⭐ {item.rating} · {item.ratingCount} verified rating{item.ratingCount > 1 ? "s" : ""}</> : "No verified ratings yet"}
+        </div>
+        {eligibility?.myRating ? (
+          <div style={{ fontSize: 12, color: "var(--green)", marginBottom: 10 }}>✓ You rated this {'★'.repeat(eligibility.myRating)} (verified buyer)</div>
+        ) : eligibility?.canRate ? (
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {[1,2,3,4,5].map(star => (
+                <button key={star} onClick={() => setStars(star)} style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 18, padding: 0, color: star <= stars ? "var(--amber)" : "var(--text3)" }}>★</button>
+              ))}
+              <span style={{ fontSize: 11, color: "var(--green)" }}>✓ Verified buyer</span>
+            </div>
+            <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+              <input value={comment} onChange={e => setComment(e.target.value)} placeholder="Comment (optional)"
+                style={{ flex: 1, minWidth: 0, background: "var(--bg3)", border: "1px solid var(--border)", borderRadius: 8, padding: "6px 10px", color: "var(--text)", fontSize: 12 }} />
+              <Btn size="sm" onClick={submitRating} disabled={ratingBusy} style={{ padding: "6px 12px", fontSize: 12 }}>{ratingBusy ? "…" : "Rate"}</Btn>
+            </div>
+            {rateError && <div style={{ color: "#f87171", fontSize: 12, marginTop: 4 }}>{rateError}</div>}
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: "var(--text3)", marginBottom: 10 }}>🔒 {signedIn ? "Order & receive this item to rate it" : "Sign in and order this item to rate it"}</div>
+        )}
+        {pickerOpen && addonGroups.map(group => (
+          <div key={group.id} style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              {group.name}{group.isRequired ? " *" : ""} <span style={{ color: "var(--text3)", fontWeight: 400 }}>(choose {group.minSelect === group.maxSelect ? group.maxSelect : `${group.minSelect}–${group.maxSelect}`})</span>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {group.options.map(option => {
+                const active = selectedAddons.some(a => a.id === option.id);
+                return (
+                  <button key={option.id} onClick={() => toggleAddon(group, option)} style={{
+                    padding: "5px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer",
+                    border: `1px solid ${active ? "var(--amber)" : "var(--border)"}`,
+                    background: active ? "var(--amber-glow)" : "var(--bg3)",
+                    color: active ? "var(--amber)" : "var(--text2)",
+                  }}>{option.name}{option.priceDelta > 0 ? ` +${option.priceDelta}` : ""}</button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <Badge color="var(--text3)" style={{ fontSize: 10 }}>{item.category}</Badge>
-          <Btn size="sm" onClick={onAdd} style={{ padding: "6px 14px", fontSize: 13 }}>
-            {qtyInCart > 0 ? `+1 (${qtyInCart})` : "+ Add"}
+          <Btn size="sm" onClick={handleAdd} disabled={pickerOpen && !addonsValid} style={{ padding: "6px 14px", fontSize: 13 }}>
+            {pickerOpen
+              ? (addonsValid ? `Add · ${item.price + selectedAddons.reduce((sum, a) => sum + a.priceDelta, 0)} EGP` : "Choose required options")
+              : (qtyInCart > 0 ? `+1 (${qtyInCart})` : "+ Add")}
           </Btn>
         </div>
       </div>

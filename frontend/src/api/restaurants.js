@@ -31,3 +31,38 @@ export async function submitReview(restaurantId, review) {
   }
 }
 
+
+export async function fetchReviews(restaurantId) {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get(`/restaurants/${encodeURIComponent(restaurantId)}/reviews`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function fetchRatingEligibility(restaurantId) {
+  try {
+    if (USE_MOCK_API) return null;
+    return await api.get(`/restaurants/${encodeURIComponent(restaurantId)}/rating-eligibility`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function submitItemRating(menuItemId, rating, comment) {
+  try {
+    if (USE_MOCK_API) return { menuItemId, rating, comment, verifiedPurchase: true };
+    return await api.post(`/menu-items/${encodeURIComponent(menuItemId)}/ratings`, { rating, comment });
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function fetchActiveOffers() {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get("/restaurants/offers");
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function fetchMostOrdered() {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get("/restaurants/most-ordered");
+  } catch (e) { throw toApiError(e); }
+}

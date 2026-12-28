@@ -1,6 +1,6 @@
 import { useApp } from '../context/AppContext'
 import { useState, useEffect } from 'react'
-import { getAvailableDeliveries, acceptDelivery, updateDeliveryStatus, getRiderDeliveries, getRiderStats } from '../api/rider'
+import { getAvailableDeliveries, acceptDelivery, rejectDelivery, updateDeliveryStatus, getRiderDeliveries, getRiderStats, getRiderProfile, updateRiderProfile, updateRiderLocation } from '../api/rider'
 import  Btn  from '../components/Button'
 import  Badge  from '../components/Badge'
 import { useNotification } from '../context/NotificationContext'
@@ -15,6 +15,8 @@ export default function Rider() {
   const [riderStats, setRiderStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [sharingLocation, setSharingLocation] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -25,11 +27,13 @@ export default function Rider() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [available, deliveries, stats] = await Promise.all([
+      const [available, deliveries, stats, riderProfile] = await Promise.all([
         getAvailableDeliveries(),
         getRiderDeliveries(user.email),
-        getRiderStats(user.email)
+        getRiderStats(user.email),
+        getRiderProfile()
       ]);
+      setProfile(riderProfile);
 
       setAvailableDeliveries(available);
       setMyDeliveries(deliveries);
@@ -58,6 +62,38 @@ export default function Rider() {
     } catch (error) {
       showError(error.message || 'Failed to accept delivery.');
     }
+  };
+
+  const handleRejectDelivery = async (orderId) => {
+    try {
+      await rejectDelivery(orderId);
+      setAvailableDeliveries(availableDeliveries.filter(order => order.id !== orderId));
+      showSuccess('Offer declined — the system will offer it to the next rider.');
+    } catch (error) {
+      showError(error.message || 'Failed to decline delivery.');
+    }
+  };
+
+  const handleAvailability = async () => {
+    try {
+      const updated = await updateRiderProfile({ isAvailable: !profile?.isAvailable });
+      setProfile(updated);
+      showSuccess(updated.isAvailable ? 'You are available — new offers will come to you automatically.' : 'You are offline and will not receive offers.');
+      if (updated.isAvailable) loadData();
+    } catch (error) {
+      showError(error.message || 'Failed to update availability.');
+    }
+  };
+
+  const handleShareLocation = () => {
+    if (!navigator.geolocation) { showError('Geolocation is not available in this browser.'); return; }
+    setSharingLocation(true);
+    navigator.geolocation.watchPosition(
+      (pos) => { updateRiderLocation(pos.coords.latitude, pos.coords.longitude).catch(() => {}); },
+      () => { setSharingLocation(false); showError('Could not read your location.'); },
+      { enableHighAccuracy: true, maximumAge: 10000 }
+    );
+    showSuccess('Sharing your live location — dispatch uses it to pick the nearest rider.');
   };
 
   const handleUpdateStatus = async (orderId, newStatus) => {
@@ -101,7 +137,7 @@ export default function Rider() {
   );
 
   const tabs = [
-    { id: 'available', label: 'Available Deliveries', icon: '📦' },
+    { id: 'available', label: 'Delivery Offers', icon: '🔔' },
     { id: 'active', label: 'My Deliveries', icon: '🚴' },
     { id: 'history', label: 'Delivery History', icon: '📋' },
     { id: 'stats', label: 'My Stats', icon: '📊' }
@@ -117,6 +153,23 @@ export default function Rider() {
         <p style={{ color: "var(--text2)", fontSize: 16 }}>
           Welcome back, {user?.name}! Ready to deliver some delicious food?
         </p>
+      </div>
+
+      {/* Availability + dispatch profile */}
+      <div style={{
+        background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: "var(--radius)",
+        padding: "16px 20px", marginBottom: 24, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap"
+      }}>
+        <span style={{ width: 12, height: 12, borderRadius: "50%", background: profile?.isAvailable ? "var(--green)" : "var(--text3)" }} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 700 }}>{profile?.isAvailable ? 'Available for deliveries' : 'Offline'}</div>
+          <div style={{ color: "var(--text2)", fontSize: 13 }}>
+            {profile?.fleetType === 'restaurant' ? 'Restaurant rider' : 'Mazboot platform rider'} · up to {profile?.maxActiveOrders ?? 2} active orders · offers are assigned automatically by distance and load
+            {profile?.level && <> · 🏅 {profile.level} level{profile.verifiedBadge ? ' · ✓ Verified rider' : ''} · {profile.completedDeliveries} tasks done{profile.averageRating ? ` · ⭐ ${profile.averageRating}` : ''}{profile.avgDeliveryMinutes ? ` · ⚡ ~${profile.avgDeliveryMinutes} min/delivery` : ''}{profile.nextLevel ? ` · ${profile.deliveriesToNextLevel} tasks to ${profile.nextLevel}` : ''}</>}
+          </div>
+        </div>
+        <Btn variant="ghost" onClick={handleShareLocation}>{sharingLocation ? '📍 Sharing location' : '📍 Share live location'}</Btn>
+        <Btn onClick={handleAvailability}>{profile?.isAvailable ? 'Go offline' : 'Go available'}</Btn>
       </div>
 
       {/* Quick Stats */}
@@ -180,12 +233,13 @@ export default function Rider() {
         <AvailableDeliveriesTab
           deliveries={availableDeliveries}
           onAcceptDelivery={handleAcceptDelivery}
+          onRejectDelivery={handleRejectDelivery}
         />
       )}
 
       {activeTab === 'active' && (
         <ActiveDeliveriesTab
-          deliveries={myDeliveries.filter(d => d.status === 'on_the_way')}
+          deliveries={myDeliveries.filter(d => ['ready_for_pickup', 'on_the_way', 'confirmed', 'preparing'].includes(d.status))}
           onUpdateStatus={handleUpdateStatus}
         />
       )}
@@ -204,11 +258,11 @@ export default function Rider() {
 }
 
 // Available Deliveries Tab
-function AvailableDeliveriesTab({ deliveries, onAcceptDelivery }) {
+function AvailableDeliveriesTab({ deliveries, onAcceptDelivery, onRejectDelivery }) {
   return (
     <div>
       <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: 24, marginBottom: 24 }}>
-        Available Deliveries
+        Delivery Offers For You
       </h2>
 
       {deliveries.length === 0 ? (
@@ -220,8 +274,8 @@ function AvailableDeliveriesTab({ deliveries, onAcceptDelivery }) {
           borderRadius: "var(--radius)"
         }}>
           <div style={{ fontSize: 64, marginBottom: 20 }}>📦</div>
-          <h3 style={{ color: "var(--text2)", marginBottom: 12 }}>No deliveries available</h3>
-          <p style={{ color: "var(--text3)" }}>Check back later for new delivery opportunities!</p>
+          <h3 style={{ color: "var(--text2)", marginBottom: 12 }}>No offers right now</h3>
+          <p style={{ color: "var(--text3)" }}>Stay available and share your location — the system assigns the nearest rider automatically.</p>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -272,9 +326,11 @@ function AvailableDeliveriesTab({ deliveries, onAcceptDelivery }) {
                 <Btn onClick={() => onAcceptDelivery(order.id)}>
                   🚴 Accept Delivery
                 </Btn>
-                <Btn variant="ghost">
-                  📍 View Location
+                <Btn variant="ghost" onClick={() => onRejectDelivery(order.id)}>
+                  Decline
                 </Btn>
+                {order.distanceKm != null && <span style={{ color: "var(--text2)", fontSize: 13, alignSelf: "center" }}>📍 {order.distanceKm.toFixed(1)} km to restaurant</span>}
+                {order.offerExpiresAt && <span style={{ color: "var(--amber)", fontSize: 13, alignSelf: "center" }}>⏳ Offer expires {new Date(order.offerExpiresAt).toLocaleTimeString()}</span>}
               </div>
             </div>
           ))}
@@ -330,7 +386,7 @@ function ActiveDeliveriesTab({ deliveries, onUpdateStatus }) {
                   <div style={{ fontSize: 18, fontWeight: 700, color: "var(--amber)", marginBottom: 8 }}>
                     {order.total.toFixed(2)} EGP
                   </div>
-                  <Badge color="#e67e22">Out for delivery</Badge>
+                  <Badge color="#e67e22">{order.status === 'on_the_way' ? 'Out for delivery' : 'Head to restaurant'}</Badge>
                 </div>
               </div>
 
@@ -353,9 +409,15 @@ function ActiveDeliveriesTab({ deliveries, onUpdateStatus }) {
               </div>
 
               <div style={{ display: "flex", gap: 12 }}>
-                <Btn onClick={() => onUpdateStatus(order.id, 'delivered')}>
-                  ✅ Mark as Delivered (+25 EGP)
-                </Btn>
+                {order.status === 'on_the_way' ? (
+                  <Btn onClick={() => onUpdateStatus(order.id, 'delivered')}>
+                    ✅ Mark as Delivered
+                  </Btn>
+                ) : (
+                  <Btn onClick={() => onUpdateStatus(order.id, 'on_the_way')}>
+                    🛎️ Picked Up — Start Delivery
+                  </Btn>
+                )}
                 <Btn variant="ghost">
                   📍 Navigate to Customer
                 </Btn>
