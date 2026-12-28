@@ -280,7 +280,7 @@ export class OrdersService {
       const totalMinor = subtotalMinor + deliveryFeeMinor - discountMinor;
 
       const paymentMethod =
-        dto.paymentMethod === 'cash' ? 'CASH' : dto.paymentMethod === 'wallet' ? 'WALLET' : 'CARD';
+        dto.paymentMethod === 'cash' ? 'CASH' : dto.paymentMethod === 'wallet' ? 'WALLET' : dto.paymentMethod === 'fawry' ? 'FAWRY' : 'CARD';
       const orderNumber = `ORD-${randomBytes(4).toString('hex').toUpperCase()}`;
 
       const [order] = await tx

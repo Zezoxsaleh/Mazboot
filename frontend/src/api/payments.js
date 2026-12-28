@@ -21,3 +21,13 @@ export async function createPaymentIntent(orderId) {
 export async function getPaymentStatus(orderId) {
   return api.get(`/payments/orders/${encodeURIComponent(orderId)}`);
 }
+
+export async function fetchPaymentMethods() {
+  if (USE_MOCK_API) return { cash: true, stripe: false, paymob: { card: false, wallet: false, fawry: false } };
+  return api.get("/payments/methods");
+}
+
+/** Start Paymob payment: returns { redirectUrl } or { referenceCode } (Fawry). */
+export async function initiatePaymob(orderId, walletPhone) {
+  return api.post(`/payments/orders/${encodeURIComponent(orderId)}/paymob`, { walletPhone });
+}

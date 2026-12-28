@@ -41,7 +41,7 @@ export const orderStatusEnum = pgEnum('order_status', [
   'DELIVERED',
   'CANCELLED',
 ]);
-export const paymentMethodEnum = pgEnum('payment_method', ['CARD', 'WALLET', 'CASH']);
+export const paymentMethodEnum = pgEnum('payment_method', ['CARD', 'WALLET', 'CASH', 'FAWRY']);
 export const paymentStatusEnum = pgEnum('payment_status', [
   'PENDING',
   'PAID',
