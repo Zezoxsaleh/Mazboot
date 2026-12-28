@@ -138,6 +138,22 @@ export class ManagementController {
     return this.management.addReview(req.user!, id, dto);
   }
 
+  @Get('restaurants/:id/rating-eligibility')
+  @Roles('CUSTOMER')
+  ratingEligibility(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.ratingEligibility(req.user!, id);
+  }
+
+  @Post('menu-items/:itemId/ratings')
+  @Roles('CUSTOMER')
+  addItemRating(
+    @Req() req: FastifyRequest,
+    @Param('itemId') itemId: string,
+    @Body() dto: ReviewDto,
+  ) {
+    return this.management.addItemRating(req.user!, itemId, dto);
+  }
+
   @Post('ratings')
   @Roles('CUSTOMER')
   addRating(@Req() req: FastifyRequest, @Body() dto: RatingDto) {

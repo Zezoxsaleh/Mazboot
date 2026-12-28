@@ -162,6 +162,8 @@ export const menuItems = pgTable(
     priceMinor: integer('price_minor').notNull(),
     imageUrl: text('image_url'),
     isAvailable: boolean('is_available').default(true).notNull(),
+    ratingAverage: doublePrecision('rating_average').default(0).notNull(),
+    ratingCount: integer('rating_count').default(0).notNull(),
     sortOrder: integer('sort_order').default(0).notNull(),
     ...timestamps,
   },
@@ -409,7 +411,35 @@ export const reviews = pgTable(
   },
   (t) => [
     index('reviews_restaurant_created_idx').on(t.restaurantId, t.createdAt),
+    unique('reviews_user_restaurant_unique').on(t.userId, t.restaurantId),
     check('reviews_rating_range', sql`${t.rating} BETWEEN 1 AND 5`),
+  ],
+);
+
+export const menuItemRatings = pgTable(
+  'menu_item_ratings',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    menuItemId: text('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id, { onDelete: 'cascade' }),
+    restaurantId: text('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull(),
+    comment: text('comment').default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    unique('menu_item_ratings_user_item_unique').on(t.userId, t.menuItemId),
+    index('menu_item_ratings_item_created_idx').on(t.menuItemId, t.createdAt),
+    check('menu_item_ratings_rating_range', sql`${t.rating} BETWEEN 1 AND 5`),
   ],
 );
 

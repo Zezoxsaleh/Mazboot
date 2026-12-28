@@ -2,7 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { toEgp } from '../common/money';
 import { DB, type Db } from '../db/db.module';
-import { menuItems, offers, restaurants, reviews, users } from '../db/schema';
+import { menuItemRatings, menuItems, offers, restaurants, reviews, users } from '../db/schema';
 
 type RestaurantRow = typeof restaurants.$inferSelect;
 type MenuItemRow = typeof menuItems.$inferSelect;
@@ -39,6 +39,8 @@ export function toRestaurantDto(r: RestaurantRow, items: MenuItemRow[], offerRow
       category: item.category,
       image: item.imageUrl,
       desc: item.description,
+      rating: item.ratingAverage,
+      ratingCount: item.ratingCount,
     })),
     offers: offerRows.map((offer) => ({
       id: offer.id,
@@ -101,6 +103,24 @@ export class RestaurantsService {
     return dto;
   }
 
+  async itemRatings(menuItemId: string) {
+    const rows = await this.db
+      .select({ rating: menuItemRatings, fullName: users.fullName })
+      .from(menuItemRatings)
+      .innerJoin(users, eq(menuItemRatings.userId, users.id))
+      .where(eq(menuItemRatings.menuItemId, menuItemId))
+      .orderBy(desc(menuItemRatings.createdAt))
+      .limit(50);
+    return rows.map(({ rating, fullName }) => ({
+      id: rating.id,
+      user: fullName,
+      rating: rating.rating,
+      comment: rating.comment,
+      verifiedPurchase: true,
+      createdAt: rating.createdAt.toISOString(),
+    }));
+  }
+
   async reviews(restaurantId: string) {
     await this.byId(restaurantId);
     const rows = await this.db
@@ -115,6 +135,7 @@ export class RestaurantsService {
       user: fullName,
       rating: review.rating,
       comment: review.comment,
+      verifiedPurchase: true,
       createdAt: review.createdAt.toISOString(),
     }));
   }

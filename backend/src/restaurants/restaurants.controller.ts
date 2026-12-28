@@ -17,6 +17,11 @@ export class RestaurantsController {
     return this.restaurants.byId(id);
   }
 
+  @Get('menu-items/:itemId/ratings')
+  itemRatings(@Param('itemId') itemId: string) {
+    return this.restaurants.itemRatings(itemId);
+  }
+
   @Get(':id/reviews')
   reviews(@Param('id') id: string) {
     return this.restaurants.reviews(id);

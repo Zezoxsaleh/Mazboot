@@ -12,6 +12,7 @@ import { toEgp, toMinor } from '../common/money';
 import { DB, type Db } from '../db/db.module';
 import {
   favourites,
+  menuItemRatings,
   menuItems,
   notifications,
   offers,
@@ -420,19 +421,128 @@ export class ManagementService {
 
   // ---------- reviews + ratings ----------
 
-  async addReview(user: AuthenticatedUser, restaurantId: string, dto: ReviewDto) {
-    const [delivered] = await this.db
-      .select({ value: count() })
-      .from(orders)
+  /** Distinct menu items the customer actually received from a restaurant. */
+  private async deliveredItemIds(userId: string, restaurantId: string): Promise<Set<string>> {
+    const rows = await this.db
+      .selectDistinct({ menuItemId: orderItems.menuItemId })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
       .where(
         and(
-          eq(orders.customerId, user.id),
+          eq(orders.customerId, userId),
           eq(orders.restaurantId, restaurantId),
           eq(orders.status, 'DELIVERED'),
         ),
       );
-    if (delivered.value === 0) {
-      throw new ForbiddenException('You can review a restaurant after a delivered order');
+    return new Set(rows.map((r) => r.menuItemId).filter((id): id is string => Boolean(id)));
+  }
+
+  /**
+   * Verified-rating eligibility for the menu page: which items this customer
+   * may rate (delivered purchase, not yet rated), and whether they may rate
+   * the restaurant (3+ distinct delivered items, once per user).
+   */
+  async ratingEligibility(user: AuthenticatedUser, restaurantId: string) {
+    const [restaurant] = await this.db
+      .select()
+      .from(restaurants)
+      .where(eq(restaurants.id, restaurantId))
+      .limit(1);
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+    const delivered = await this.deliveredItemIds(user.id, restaurantId);
+    const myItemRatings = await this.db
+      .select()
+      .from(menuItemRatings)
+      .where(
+        and(eq(menuItemRatings.userId, user.id), eq(menuItemRatings.restaurantId, restaurantId)),
+      );
+    const ratedByItem = new Map(myItemRatings.map((r) => [r.menuItemId, r]));
+    const [existingReview] = await this.db
+      .select()
+      .from(reviews)
+      .where(and(eq(reviews.userId, user.id), eq(reviews.restaurantId, restaurantId)))
+      .limit(1);
+    const items = await this.db
+      .select({ id: menuItems.id })
+      .from(menuItems)
+      .where(eq(menuItems.restaurantId, restaurantId));
+    return {
+      restaurantId,
+      distinctDeliveredItems: delivered.size,
+      requiredDistinctItems: 3,
+      canReviewRestaurant: delivered.size >= 3 && !existingReview,
+      alreadyReviewedRestaurant: Boolean(existingReview),
+      items: items.map((item) => ({
+        menuItemId: item.id,
+        verifiedPurchase: delivered.has(item.id),
+        canRate: delivered.has(item.id) && !ratedByItem.has(item.id),
+        myRating: ratedByItem.get(item.id)?.rating ?? null,
+      })),
+    };
+  }
+
+  /** Rate one menu item: verified delivered purchase only, once per user. */
+  async addItemRating(user: AuthenticatedUser, menuItemId: string, dto: ReviewDto) {
+    const [item] = await this.db
+      .select()
+      .from(menuItems)
+      .where(eq(menuItems.id, menuItemId))
+      .limit(1);
+    if (!item) throw new NotFoundException('Menu item not found');
+    const [purchase] = await this.db
+      .select({ orderId: orders.id })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(
+        and(
+          eq(orders.customerId, user.id),
+          eq(orders.status, 'DELIVERED'),
+          eq(orderItems.menuItemId, menuItemId),
+        ),
+      )
+      .limit(1);
+    if (!purchase) {
+      throw new ForbiddenException('Only verified buyers who received this item can rate it');
+    }
+    const [rating] = await this.db
+      .insert(menuItemRatings)
+      .values({
+        menuItemId,
+        restaurantId: item.restaurantId,
+        userId: user.id,
+        orderId: purchase.orderId,
+        rating: dto.rating,
+        comment: dto.comment,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (!rating) throw new ConflictException('You already rated this item');
+    const [agg] = await this.db
+      .select({ avgRating: avg(menuItemRatings.rating), total: count() })
+      .from(menuItemRatings)
+      .where(eq(menuItemRatings.menuItemId, menuItemId));
+    const ratingAverage = Math.round(Number(agg.avgRating ?? dto.rating) * 10) / 10;
+    await this.db
+      .update(menuItems)
+      .set({ ratingAverage, ratingCount: agg.total })
+      .where(eq(menuItems.id, menuItemId));
+    return {
+      id: rating.id,
+      menuItemId,
+      rating: rating.rating,
+      comment: rating.comment,
+      verifiedPurchase: true,
+      itemRatingAverage: ratingAverage,
+      itemRatingCount: agg.total,
+    };
+  }
+
+  async addReview(user: AuthenticatedUser, restaurantId: string, dto: ReviewDto) {
+    const delivered = await this.deliveredItemIds(user.id, restaurantId);
+    if (delivered.size < 3) {
+      throw new ForbiddenException(
+        `You can review this restaurant after trying 3 different items (you have tried ${delivered.size})`,
+      );
     }
     const [existing] = await this.db
       .select()
@@ -458,7 +568,7 @@ export class ManagementService {
       })
       .where(eq(restaurants.id, restaurantId));
 
-    return { id: review.id, rating: review.rating, comment: review.comment };
+    return { id: review.id, rating: review.rating, comment: review.comment, verifiedPurchase: true };
   }
 
   async addRating(user: AuthenticatedUser, dto: RatingDto) {
