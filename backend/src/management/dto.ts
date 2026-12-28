@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 
 export class MenuItemDto {
   @ApiProperty() @IsString() @Length(2, 120) name!: string;
@@ -8,6 +8,8 @@ export class MenuItemDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() desc?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isAvailable?: boolean;
+  @ApiProperty({ required: false, minimum: 0, maximum: 90 }) @IsOptional() @IsInt() @Min(0) @Max(90) discountPercent?: number;
+  @ApiProperty({ required: false, type: [String] }) @IsOptional() @IsArray() addonGroupIds?: string[];
 }
 
 export class OfferDto {
@@ -29,6 +31,7 @@ export class CreateRestaurantDto {
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() lat?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() lng?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() logo?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) minOrder?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) deliveryFee?: number;
   @ApiProperty({ required: false, enum: ['platform', 'own', 'hybrid'] }) @IsOptional() @IsEnum(['platform', 'own', 'hybrid']) deliveryMode?: 'platform' | 'own' | 'hybrid';
@@ -36,6 +39,9 @@ export class CreateRestaurantDto {
 
 export class UpdateRestaurantDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() name?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() image?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() logo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() area?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() description?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isOpen?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) minOrder?: number;
@@ -74,4 +80,21 @@ export class RatingDto {
   target!: 'restaurant' | 'rider' | 'food';
   @ApiProperty({ minimum: 1, maximum: 5 }) @IsInt() @Min(1) @Max(5) score!: number;
   @ApiProperty({ required: false }) @IsOptional() @IsString() @Length(0, 1000) comment?: string;
+}
+
+export class AddonOptionDto {
+  @ApiProperty() @IsString() @Length(1, 80) name!: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsNumber() @Min(0) priceDelta?: number;
+}
+
+export class AddonGroupDto {
+  @ApiProperty() @IsString() @Length(2, 80) name!: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isRequired?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(0) @Max(10) minSelect?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsInt() @Min(1) @Max(20) maxSelect?: number;
+  @ApiProperty({ type: [AddonOptionDto] }) @IsArray() options!: AddonOptionDto[];
+}
+
+export class UploadImageDto {
+  @ApiProperty({ description: 'data:image/png;base64,... (max ~2MB)' }) @IsString() dataUrl!: string;
 }

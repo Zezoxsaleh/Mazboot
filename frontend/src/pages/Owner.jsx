@@ -2,7 +2,8 @@ import { useApp } from '../context/AppContext'
 import { useState, useEffect } from 'react'
 import { getAllOrders, updateOrderStatus } from '../api/orders'
 import { fetchRestaurants } from '../api/restaurants'
-import { addMenuItem, updateMenuItem, deleteMenuItem, createOffer, updateOffer, deleteOffer, getMonthlyReport } from '../api/owner'
+import { addMenuItem, updateMenuItem, deleteMenuItem, createOffer, updateOffer, deleteOffer, getMonthlyReport, listAddonGroups, createAddonGroup, deleteAddonGroup, uploadImage, updateRestaurant } from '../api/owner'
+import { resolveImage } from '../api/config'
 import  Btn  from '../components/Button'
 import  Badge  from '../components/Badge'
 import  Input  from '../components/Input'
@@ -21,8 +22,11 @@ export default function Owner() {
   const [showAddItemForm, setShowAddItemForm] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [itemForm, setItemForm] = useState({
-    name: '', price: '', category: '', desc: '', emoji: '🍽️'
+    name: '', price: '', category: '', desc: '', emoji: '🍽️', image: '', discountPercent: 0, addonGroupIds: []
   });
+  const [addonGroups, setAddonGroups] = useState([]);
+  const [groupForm, setGroupForm] = useState({ name: '', isRequired: false, minSelect: 0, maxSelect: 1, options: '' });
+  const [identity, setIdentity] = useState(null);
 
   // Orders state
   const [allOrders, setAllOrders] = useState([]);
@@ -66,6 +70,19 @@ export default function Owner() {
       setMenuItems(selectedRestaurant.items);
       loadOrders();
       loadOffers();
+      listAddonGroups(selectedRestaurant.id).then(setAddonGroups).catch(() => setAddonGroups([]));
+      setIdentity({
+        name: selectedRestaurant.name ?? '',
+        description: selectedRestaurant.description ?? '',
+        area: selectedRestaurant.area ?? '',
+        image: selectedRestaurant.image ?? '',
+        logo: selectedRestaurant.logo ?? '',
+        deliveryMode: selectedRestaurant.deliveryMode ?? 'hybrid',
+        deliveryFee: selectedRestaurant.deliveryFee ?? 25,
+        minOrder: selectedRestaurant.minOrder ?? 0,
+        deliveryTimeMin: selectedRestaurant.deliveryTime?.min ?? 20,
+        deliveryTimeMax: selectedRestaurant.deliveryTime?.max ?? 35,
+      });
     }
   }, [selectedRestaurant]);
 
@@ -90,6 +107,58 @@ export default function Owner() {
     setSelectedRestaurant(restaurant);
   };
 
+  const handleUpload = async (file, apply) => {
+    if (!file) return;
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const { url } = await uploadImage(dataUrl);
+      apply(url);
+      showToast('Image uploaded', 'success');
+    } catch (error) { showToast(error.message, 'error'); }
+  };
+
+  const handleSaveIdentity = async () => {
+    try {
+      const updated = await updateRestaurant(selectedRestaurant.id, {
+        ...identity,
+        deliveryFee: Number(identity.deliveryFee) || 0,
+        minOrder: Number(identity.minOrder) || 0,
+        deliveryTimeMin: Number(identity.deliveryTimeMin) || 20,
+        deliveryTimeMax: Number(identity.deliveryTimeMax) || 35,
+      });
+      setSelectedRestaurant({ ...selectedRestaurant, ...identity, ...updated });
+      showToast('Restaurant identity saved', 'success');
+    } catch (error) { showToast(error.message, 'error'); }
+  };
+
+  const handleCreateGroup = async () => {
+    const options = groupForm.options.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+      const [name, price] = line.split(':');
+      return { name: name.trim(), priceDelta: Number(price) || 0 };
+    });
+    if (!groupForm.name || options.length === 0) {
+      showToast('Group name and at least one option (Name:price per line) are required', 'error');
+      return;
+    }
+    try {
+      const created = await createAddonGroup(selectedRestaurant.id, {
+        name: groupForm.name,
+        isRequired: groupForm.isRequired,
+        minSelect: Number(groupForm.minSelect) || 0,
+        maxSelect: Number(groupForm.maxSelect) || 1,
+        options,
+      });
+      setAddonGroups([...addonGroups, created]);
+      setGroupForm({ name: '', isRequired: false, minSelect: 0, maxSelect: 1, options: '' });
+      showToast('Add-on group created', 'success');
+    } catch (error) { showToast(error.message, 'error'); }
+  };
+
   // Menu Item Handlers
   const handleAddItem = async () => {
     if (!itemForm.name || !itemForm.price || !itemForm.category) {
@@ -98,9 +167,9 @@ export default function Owner() {
     }
 
     try {
-      const newItem = await addMenuItem(selectedRestaurant.id, itemForm);
+      const newItem = await addMenuItem(selectedRestaurant.id, { ...itemForm, price: Number(itemForm.price), discountPercent: Number(itemForm.discountPercent) || 0 });
       setMenuItems([...menuItems, newItem]);
-      setItemForm({ name: '', price: '', category: '', desc: '', emoji: '🍽️' });
+      setItemForm({ name: '', price: '', category: '', desc: '', emoji: '🍽️', image: '', discountPercent: 0, addonGroupIds: [] });
       setShowAddItemForm(false);
       showToast('Menu item added successfully!', 'success');
     } catch (error) {
@@ -112,19 +181,22 @@ export default function Owner() {
     setEditingItem(item);
     setItemForm({
       name: item.name,
-      price: item.price.toString(),
+      price: (item.originalPrice ?? item.price).toString(),
       category: item.category,
       desc: item.desc || '',
-      emoji: item.emoji || '🍽️'
+      emoji: item.emoji || '🍽️',
+      image: item.image || '',
+      discountPercent: item.discountPercent ?? 0,
+      addonGroupIds: (item.addonGroups ?? []).map(g => g.id),
     });
   };
 
   const handleUpdateItem = async () => {
     try {
-      const updatedItem = await updateMenuItem(selectedRestaurant.id, editingItem.id, itemForm);
+      const updatedItem = await updateMenuItem(selectedRestaurant.id, editingItem.id, { ...itemForm, price: Number(itemForm.price), discountPercent: Number(itemForm.discountPercent) || 0 });
       setMenuItems(menuItems.map(item => item.id === editingItem.id ? updatedItem : item));
       setEditingItem(null);
-      setItemForm({ name: '', price: '', category: '', desc: '', emoji: '🍽️' });
+      setItemForm({ name: '', price: '', category: '', desc: '', emoji: '🍽️', image: '', discountPercent: 0, addonGroupIds: [] });
       showToast('Menu item updated successfully!', 'success');
     } catch (error) {
       showToast(error.message, 'error');
@@ -260,6 +332,7 @@ export default function Owner() {
     { id: 'menu', label: 'Menu Management', icon: '🍽️' },
     { id: 'orders', label: 'Order Management', icon: '📦' },
     { id: 'offers', label: 'Special Offers', icon: '🎉' },
+    { id: 'builder', label: 'Builder & Identity', icon: '🛠️' },
     { id: 'reports', label: 'Reports', icon: '📈' }
   ];
 
@@ -311,7 +384,7 @@ export default function Owner() {
             gap: 16
           }}>
             <img
-              src={selectedRestaurant.image}
+              src={resolveImage(selectedRestaurant.logo || selectedRestaurant.image)}
               alt={selectedRestaurant.name}
               style={{ width: 60, height: 60, borderRadius: "var(--radius)", objectFit: "cover" }}
             />
@@ -378,6 +451,27 @@ export default function Owner() {
           handleEditItem={handleEditItem}
           handleUpdateItem={handleUpdateItem}
           handleDeleteItem={handleDeleteItem}
+          addonGroups={addonGroups}
+          handleUpload={handleUpload}
+        />
+      )}
+
+      {activeTab === 'builder' && identity && (
+        <BuilderTab
+          identity={identity}
+          setIdentity={setIdentity}
+          handleSaveIdentity={handleSaveIdentity}
+          handleUpload={handleUpload}
+          addonGroups={addonGroups}
+          groupForm={groupForm}
+          setGroupForm={setGroupForm}
+          handleCreateGroup={handleCreateGroup}
+          onDeleteGroup={async (groupId) => {
+            try {
+              await deleteAddonGroup(selectedRestaurant.id, groupId);
+              setAddonGroups(addonGroups.filter(g => g.id !== groupId));
+            } catch (error) { showToast(error.message, 'error'); }
+          }}
         />
       )}
 
@@ -584,6 +678,44 @@ function MenuTab({
               placeholder="🍽️"
             />
           </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16, marginBottom: 16 }}>
+            <Input
+              label="Discount % (0 = none)"
+              type="number"
+              value={itemForm.discountPercent}
+              onChange={(e) => setItemForm({...itemForm, discountPercent: e.target.value})}
+              placeholder="0"
+            />
+            <div>
+              <label style={{ fontSize: 13, color: "var(--text2)", display: "block", marginBottom: 6 }}>Item image</label>
+              <input type="file" accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => handleUpload?.(e.target.files[0], (url) => setItemForm(f => ({ ...f, image: url })))} />
+              {itemForm.image && <img src={resolveImage(itemForm.image)} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8, marginTop: 8 }} />}
+            </div>
+          </div>
+          {addonGroups.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ fontSize: 13, color: "var(--text2)", display: "block", marginBottom: 6 }}>Add-on groups for this item</label>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {addonGroups.map(group => {
+                  const active = (itemForm.addonGroupIds ?? []).includes(group.id);
+                  return (
+                    <button key={group.id} onClick={() => setItemForm({
+                      ...itemForm,
+                      addonGroupIds: active
+                        ? itemForm.addonGroupIds.filter(id => id !== group.id)
+                        : [...(itemForm.addonGroupIds ?? []), group.id],
+                    })} style={{
+                      padding: "6px 12px", borderRadius: 999, fontSize: 12, cursor: "pointer",
+                      border: `1px solid ${active ? "var(--amber)" : "var(--border)"}`,
+                      background: active ? "var(--amber-glow)" : "var(--bg3)",
+                      color: active ? "var(--amber)" : "var(--text2)",
+                    }}>{group.name}{group.isRequired ? " *" : ""}</button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <Input
             label="Description"
             value={itemForm.desc}
@@ -599,7 +731,7 @@ function MenuTab({
               onClick={() => {
                 setShowAddItemForm(false);
                 setEditingItem(null);
-                setItemForm({ name: '', price: '', category: '', desc: '', emoji: '🍽️' });
+                setItemForm({ name: '', price: '', category: '', desc: '', emoji: '🍽️', image: '', discountPercent: 0, addonGroupIds: [] });
               }}
             >
               Cancel
@@ -623,7 +755,7 @@ function MenuTab({
               }}>
                 <span style={{ fontSize: 28 }}>{item.image ? (
                   <img
-                    src={item.image}
+                    src={resolveImage(item.image)}
                     alt={item.name}
                     style={{ width: 50, height: 50, objectFit: "cover", borderRadius: 8 }}
                   />

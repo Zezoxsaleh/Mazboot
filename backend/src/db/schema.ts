@@ -127,6 +127,7 @@ export const restaurants = pgTable(
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
     imageUrl: text('image_url'),
+    logoUrl: text('logo_url'),
     coverColor: text('cover_color'),
     badge: text('badge'),
     isOpen: boolean('is_open').default(true).notNull(),
@@ -164,6 +165,7 @@ export const menuItems = pgTable(
     isAvailable: boolean('is_available').default(true).notNull(),
     ratingAverage: doublePrecision('rating_average').default(0).notNull(),
     ratingCount: integer('rating_count').default(0).notNull(),
+    discountPercent: integer('discount_percent').default(0).notNull(),
     sortOrder: integer('sort_order').default(0).notNull(),
     ...timestamps,
   },
@@ -281,6 +283,7 @@ export const orderItems = pgTable(
     unitPriceMinor: integer('unit_price_minor').notNull(),
     quantity: integer('quantity').notNull(),
     options: jsonb('options').default({}).notNull(),
+    selectedAddons: jsonb('selected_addons').$type<{ group: string; option: string; priceDelta: number }[]>().default([]).notNull(),
   },
   (t) => [
     index('order_items_order_idx').on(t.orderId),
@@ -534,3 +537,26 @@ export type User = typeof users.$inferSelect;
 export type Restaurant = typeof restaurants.$inferSelect;
 export type MenuItem = typeof menuItems.$inferSelect;
 export type Offer = typeof offers.$inferSelect;
+
+export const addonGroups = pgTable('addon_groups', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  restaurantId: text('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  isRequired: boolean('is_required').notNull().default(false),
+  minSelect: integer('min_select').notNull().default(0),
+  maxSelect: integer('max_select').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const addonOptions = pgTable('addon_options', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  groupId: uuid('group_id').notNull().references(() => addonGroups.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  priceDeltaMinor: integer('price_delta_minor').notNull().default(0),
+  isAvailable: boolean('is_available').notNull().default(true),
+});
+
+export const menuItemAddonGroups = pgTable('menu_item_addon_groups', {
+  menuItemId: text('menu_item_id').notNull().references(() => menuItems.id, { onDelete: 'cascade' }),
+  groupId: uuid('group_id').notNull().references(() => addonGroups.id, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.menuItemId, t.groupId] })]);

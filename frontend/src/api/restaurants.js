@@ -52,3 +52,17 @@ export async function submitItemRating(menuItemId, rating, comment) {
     return await api.post(`/menu-items/${encodeURIComponent(menuItemId)}/ratings`, { rating, comment });
   } catch (e) { throw toApiError(e); }
 }
+
+export async function fetchActiveOffers() {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get("/restaurants/offers");
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function fetchMostOrdered() {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get("/restaurants/most-ordered");
+  } catch (e) { throw toApiError(e); }
+}

@@ -13,7 +13,10 @@ import { toEgp, toMinor } from '../common/money';
 import { DB, type Db } from '../db/db.module';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
+  addonGroups,
+  addonOptions,
   deliveries,
+  menuItemAddonGroups,
   menuItems,
   notifications,
   offers,
@@ -132,6 +135,48 @@ export class OrdersService {
 
   // ---------- checkout ----------
 
+  /** Validate add-on selections against the item's groups and price them server-side. */
+  private async priceAddons(db: Db, menuItemId: string, optionIds: string[]) {
+    const links = await db
+      .select()
+      .from(menuItemAddonGroups)
+      .where(eq(menuItemAddonGroups.menuItemId, menuItemId));
+    if (links.length === 0) {
+      if (optionIds.length > 0) throw new BadRequestException('This item has no add-ons');
+      return { totalMinor: 0, snapshot: [] as { group: string; option: string; priceDelta: number }[] };
+    }
+    const groupIds = links.map((l) => l.groupId);
+    const [groups, options] = await Promise.all([
+      db.select().from(addonGroups).where(inArray(addonGroups.id, groupIds)),
+      db
+        .select()
+        .from(addonOptions)
+        .where(and(inArray(addonOptions.groupId, groupIds), eq(addonOptions.isAvailable, true))),
+    ]);
+    const selected = optionIds.map((id) => {
+      const option = options.find((o) => o.id === id);
+      if (!option) throw new BadRequestException('Invalid add-on selection for this item');
+      return option;
+    });
+    for (const group of groups) {
+      const count = selected.filter((o) => o.groupId === group.id).length;
+      if (count < group.minSelect) {
+        throw new BadRequestException(`Choose at least ${group.minSelect} from "${group.name}"`);
+      }
+      if (count > group.maxSelect) {
+        throw new BadRequestException(`Choose at most ${group.maxSelect} from "${group.name}"`);
+      }
+    }
+    return {
+      totalMinor: selected.reduce((sum, o) => sum + o.priceDeltaMinor, 0),
+      snapshot: selected.map((o) => ({
+        group: groups.find((g) => g.id === o.groupId)?.name ?? '',
+        option: o.name,
+        priceDelta: toEgp(o.priceDeltaMinor),
+      })),
+    };
+  }
+
   async createOrder(user: AuthenticatedUser, dto: CreateOrderDto, idempotencyKey?: string) {
     if (idempotencyKey) {
       const [existing] = await this.db
@@ -166,6 +211,7 @@ export class OrdersService {
         unitPriceMinor: number;
         quantity: number;
         options: Record<string, unknown>;
+        selectedAddons: { group: string; option: string; priceDelta: number }[];
       }[] = [];
 
       for (const line of dto.items) {
@@ -178,13 +224,16 @@ export class OrdersService {
           if (!item || item.restaurantId !== restaurant.id || !item.isAvailable) {
             throw new BadRequestException(`Menu item not available: ${line.menuItemId}`);
           }
+          const addons = await this.priceAddons(tx as unknown as Db, item.id, line.addonOptionIds ?? []);
           lines.push({
             menuItemId: item.id,
             offerId: null,
             nameSnapshot: item.name,
-            unitPriceMinor: item.priceMinor,
+            unitPriceMinor:
+              Math.round(item.priceMinor * (100 - item.discountPercent) / 100) + addons.totalMinor,
             quantity: line.quantity,
             options: line.options ?? {},
+            selectedAddons: addons.snapshot,
           });
         } else if (line.offerId) {
           const [offer] = await tx.select().from(offers).where(eq(offers.id, line.offerId)).limit(1);
@@ -198,6 +247,7 @@ export class OrdersService {
             unitPriceMinor: offer.priceMinor,
             quantity: line.quantity,
             options: line.options ?? {},
+            selectedAddons: [],
           });
         } else {
           throw new BadRequestException('Each item needs a menuItemId or an offerId');
@@ -497,6 +547,7 @@ export class OrdersService {
         id: item.menuItemId ?? item.offerId,
         name: item.nameSnapshot,
         price: toEgp(item.unitPriceMinor),
+        addons: item.selectedAddons ?? [],
         qty: item.quantity,
         options: item.options,
       })),

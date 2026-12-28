@@ -14,3 +14,10 @@ export const USE_MOCK_API =
     ).toLowerCase() === "true"
   ) || !API_BASE_URL;
 
+
+// Uploaded images are stored on the API server under /uploads/...
+export function resolveImage(url) {
+  if (!url) return url;
+  if (url.startsWith("/uploads/")) return `${API_BASE_URL}${url}`;
+  return url;
+}

@@ -6,12 +6,18 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, avg, count, desc, eq, gte, lt, sql, sum } from 'drizzle-orm';
+import { and, avg, count, desc, eq, gte, inArray, lt, sql, sum } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
+import { mkdir, writeFile } from 'fs/promises';
+import { join } from 'path';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { toEgp, toMinor } from '../common/money';
 import { DB, type Db } from '../db/db.module';
 import {
+  addonGroups,
+  addonOptions,
   favourites,
+  menuItemAddonGroups,
   menuItemRatings,
   menuItems,
   notifications,
@@ -24,6 +30,7 @@ import {
   users,
 } from '../db/schema';
 import {
+  AddonGroupDto,
   AssignOwnerDto,
   CreateRestaurantDto,
   MenuItemDto,
@@ -71,6 +78,7 @@ export class ManagementService {
         latitude: dto.lat,
         longitude: dto.lng,
         imageUrl: dto.image,
+        logoUrl: dto.logo,
         minOrderMinor: toMinor(dto.minOrder ?? 0),
         deliveryFeeMinor: toMinor(dto.deliveryFee ?? 25),
         deliveryMode: (dto.deliveryMode?.toUpperCase() as 'PLATFORM' | 'OWN' | 'HYBRID') ?? 'HYBRID',
@@ -101,6 +109,9 @@ export class ManagementService {
       .set({
         name: dto.name,
         description: dto.description,
+        imageUrl: dto.image,
+        logoUrl: dto.logo,
+        area: dto.area,
         isOpen: dto.isOpen,
         minOrderMinor: dto.minOrder !== undefined ? toMinor(dto.minOrder) : undefined,
         deliveryFeeMinor: dto.deliveryFee !== undefined ? toMinor(dto.deliveryFee) : undefined,
@@ -128,6 +139,9 @@ export class ManagementService {
       deliveryFee: r.deliveryMode === 'OWN' ? toEgp(r.deliveryFeeMinor) : 25,
       deliveryMode: r.deliveryMode.toLowerCase(),
       image: r.imageUrl,
+      logo: r.logoUrl,
+      description: r.description,
+      deliveryTime: { min: r.deliveryTimeMin, max: r.deliveryTimeMax },
     };
   }
 
@@ -144,9 +158,11 @@ export class ManagementService {
         category: dto.category,
         priceMinor: toMinor(dto.price),
         imageUrl: dto.image,
+        discountPercent: dto.discountPercent ?? 0,
         isAvailable: dto.isAvailable ?? true,
       })
       .returning();
+    await this.linkAddonGroups(restaurantId, item.id, dto.addonGroupIds);
     return this.menuItemDto(item);
   }
 
@@ -165,11 +181,18 @@ export class ManagementService {
         category: dto.category,
         priceMinor: toMinor(dto.price),
         imageUrl: dto.image,
+        discountPercent: dto.discountPercent,
         isAvailable: dto.isAvailable,
       })
       .where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, restaurantId)))
       .returning();
     if (!updated) throw new NotFoundException('Menu item not found');
+    if (dto.addonGroupIds !== undefined) {
+      await this.db
+        .delete(menuItemAddonGroups)
+        .where(eq(menuItemAddonGroups.menuItemId, itemId));
+      await this.linkAddonGroups(restaurantId, itemId, dto.addonGroupIds);
+    }
     return this.menuItemDto(updated);
   }
 
@@ -192,7 +215,104 @@ export class ManagementService {
       image: item.imageUrl,
       desc: item.description,
       isAvailable: item.isAvailable,
+      discountPercent: item.discountPercent,
     };
+  }
+
+  private async linkAddonGroups(restaurantId: string, itemId: string, groupIds?: string[]) {
+    if (!groupIds?.length) return;
+    const groups = await this.db
+      .select()
+      .from(addonGroups)
+      .where(and(inArray(addonGroups.id, groupIds), eq(addonGroups.restaurantId, restaurantId)));
+    if (groups.length !== new Set(groupIds).size) {
+      throw new BadRequestException('Add-on group does not belong to this restaurant');
+    }
+    await this.db
+      .insert(menuItemAddonGroups)
+      .values(groups.map((g) => ({ menuItemId: itemId, groupId: g.id })))
+      .onConflictDoNothing();
+  }
+
+  async listAddonGroups(user: AuthenticatedUser, restaurantId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    const groups = await this.db
+      .select()
+      .from(addonGroups)
+      .where(eq(addonGroups.restaurantId, restaurantId))
+      .orderBy(addonGroups.createdAt);
+    const options = groups.length
+      ? await this.db
+          .select()
+          .from(addonOptions)
+          .where(inArray(addonOptions.groupId, groups.map((g) => g.id)))
+      : [];
+    return groups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      isRequired: g.isRequired,
+      minSelect: g.minSelect,
+      maxSelect: g.maxSelect,
+      options: options
+        .filter((o) => o.groupId === g.id)
+        .map((o) => ({ id: o.id, name: o.name, priceDelta: toEgp(o.priceDeltaMinor) })),
+    }));
+  }
+
+  async createAddonGroup(user: AuthenticatedUser, restaurantId: string, dto: AddonGroupDto) {
+    await this.ownedRestaurant(user, restaurantId);
+    if (!dto.options?.length) throw new BadRequestException('Add at least one option');
+    const maxSelect = dto.maxSelect ?? 1;
+    const minSelect = dto.isRequired ? Math.max(1, dto.minSelect ?? 1) : (dto.minSelect ?? 0);
+    if (minSelect > maxSelect) throw new BadRequestException('minSelect cannot exceed maxSelect');
+    const [group] = await this.db
+      .insert(addonGroups)
+      .values({
+        restaurantId,
+        name: dto.name,
+        isRequired: dto.isRequired ?? false,
+        minSelect,
+        maxSelect,
+      })
+      .returning();
+    await this.db.insert(addonOptions).values(
+      dto.options.map((o) => ({
+        groupId: group.id,
+        name: o.name,
+        priceDeltaMinor: toMinor(o.priceDelta ?? 0),
+      })),
+    );
+    const [created] = await this.listAddonGroups(user, restaurantId).then((all) =>
+      all.filter((g) => g.id === group.id),
+    );
+    return created;
+  }
+
+  async deleteAddonGroup(user: AuthenticatedUser, restaurantId: string, groupId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    const deleted = await this.db
+      .delete(addonGroups)
+      .where(and(eq(addonGroups.id, groupId), eq(addonGroups.restaurantId, restaurantId)))
+      .returning();
+    if (deleted.length === 0) throw new NotFoundException('Add-on group not found');
+    return { deleted: true };
+  }
+
+  /** Owner/admin image upload: base64 data URL, stored under backend/uploads. */
+  async uploadImage(user: AuthenticatedUser, dataUrl: string) {
+    this.assertActive(user);
+    const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl ?? '');
+    if (!match) throw new BadRequestException('Upload a PNG, JPG or WebP image');
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length > 2 * 1024 * 1024) {
+      throw new BadRequestException('Image must be under 2MB');
+    }
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const filename = `${randomUUID()}.${ext}`;
+    const dir = join(process.cwd(), 'uploads');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, filename), buffer);
+    return { url: `/uploads/${filename}` };
   }
 
   async addOffer(user: AuthenticatedUser, restaurantId: string, dto: OfferDto) {

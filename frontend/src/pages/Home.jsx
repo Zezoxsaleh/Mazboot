@@ -2,7 +2,8 @@
 import { useApp } from '../context/AppContext'
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchRestaurants } from '../api/restaurants'
+import { fetchRestaurants, fetchActiveOffers, fetchMostOrdered } from '../api/restaurants'
+import { resolveImage } from '../api/config'
 import SmartPicksSection from '../components/SmartPicksSection'
 
 
@@ -21,7 +22,9 @@ export default function Home() {
       const [view, setView] = useState("grid");
       const [selectedId, setSelectedId] = useState(null);
       
-      const offers = [
+      const [liveOffers, setLiveOffers] = useState([]);
+      const [mostOrdered, setMostOrdered] = useState([]);
+      const staticOffers = [
         { image: "/imgs/Cairo Grill House menu special offer.webp", title: "Cairo Grill House menu offer", restaurant: "Cairo Grill House" },
         { image: "/imgs/Burger Republic menu special offer.webp", title: "Burger Republic menu offer", restaurant: "Burger Republic" },
         { image: "/imgs/Sakura Sushi menu special offer.webp", title: "Sakura Sushi menu offer", restaurant: "Sakura Sushi" },
@@ -30,6 +33,11 @@ export default function Home() {
         { image: "/imgs/Koshary Deluxe & Om Ali offer.webp", title: "Koshary Deluxe & Om Ali", restaurant: "Cairo Grill House" },
       ];
       
+      const offers = liveOffers.length > 0 ? liveOffers : staticOffers;
+      useEffect(() => {
+        fetchActiveOffers().then(setLiveOffers).catch(() => {});
+        fetchMostOrdered().then(setMostOrdered).catch(() => {});
+      }, []);
       useEffect(() => {
         const interval = setInterval(() => {
           setCurrentSlide((prev) => (prev + 1) % offers.length);
@@ -125,10 +133,10 @@ export default function Home() {
                   {offers.map((offer, index) => (
                     <div key={index} style={{ minWidth: "100%", position: "relative" }}>
                       <img 
-                        src={offer.image} 
+                        src={resolveImage(offer.image)} 
                         alt={offer.title}
                         onClick={() => {
-                          const restaurant = restaurants.find(r => r.name === offer.restaurant);
+                          const restaurant = restaurants.find(r => r.id === offer.restaurantId || r.name === offer.restaurant);
                           if (restaurant) {
                             setSelectedRestaurant(restaurant);
                             navigate(`/menu/${restaurant.id}`);
@@ -146,7 +154,10 @@ export default function Home() {
                         color: "white"
                       }}>
                         <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{offer.title}</h3>
-                        <p style={{ margin: "4px 0 0 0", fontSize: 14, opacity: 0.9 }}>{offer.restaurant}</p>
+                        <p style={{ margin: "4px 0 0 0", fontSize: 14, opacity: 0.9 }}>
+                          {offer.restaurant}
+                          {offer.discountedPrice != null && <> · <strong>{offer.discountedPrice} EGP</strong>{offer.originalPrice > offer.discountedPrice && <span style={{ textDecoration: "line-through", marginLeft: 6 }}>{offer.originalPrice} EGP</span>}</>}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -181,6 +192,32 @@ export default function Home() {
             </div>
           </div>
     
+          {mostOrdered.length > 0 && (
+            <div style={{ marginBottom: 40 }}>
+              <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: 26, fontWeight: 900, marginBottom: 16 }}>🔥 Most Ordered</h2>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 16 }}>
+                {mostOrdered.map(item => (
+                  <div key={`${item.restaurantId}-${item.id}`}
+                    onClick={() => navigate(`/menu/${item.restaurantId}`)}
+                    style={{ background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", overflow: "hidden", cursor: "pointer" }}>
+                    {item.image && <img src={resolveImage(item.image)} alt={item.name} style={{ width: "100%", height: 130, objectFit: "cover" }} />}
+                    <div style={{ padding: "12px 14px" }}>
+                      <div style={{ fontWeight: 600, fontSize: 15 }}>{item.name}</div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text2)", fontSize: 12, margin: "4px 0" }}>
+                        {item.restaurantLogo && <img src={resolveImage(item.restaurantLogo)} alt="" style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover" }} />}
+                        {item.restaurant}
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                        <span style={{ color: "var(--amber)", fontWeight: 700 }}>{item.price} EGP{item.discountPercent > 0 && <span style={{ color: "var(--green)" }}> (-{item.discountPercent}%)</span>}</span>
+                        <span style={{ color: "var(--text3)" }}>{item.ordersCount} ordered</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <SmartPicksSection selectedId={smartPick} onFilterSelect={handleSmartPick} />
 
           {/* Search + Filters */}
@@ -388,7 +425,8 @@ export default function Home() {
               display: "flex", alignItems: "center", justifyContent: "center", fontSize: 64,
               position: "relative",
             }}>
-              <img src={r.image} alt={r.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              <img src={resolveImage(r.image)} alt={r.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              {r.logo && <img src={resolveImage(r.logo)} alt="" style={{ position: "absolute", left: 12, bottom: 12, width: 44, height: 44, borderRadius: 12, objectFit: "cover", border: "2px solid rgba(255,255,255,0.85)" }} />}
               {r.badge && (
                 <span style={{
                   position: "absolute", top: 12, left: 12,

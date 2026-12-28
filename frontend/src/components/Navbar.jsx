@@ -3,6 +3,7 @@ import { useCart } from '../context/CartContext.jsx'
 import { useState } from "react";
 import  Btn  from './Button.jsx'
 import  Badge  from './Badge.jsx'
+import MazbootLogo from './MazbootLogo.jsx'
 import { useNavigate } from "react-router-dom";
 import { useLocation } from "react-router-dom";
 
@@ -31,7 +32,7 @@ export default function Navbar() {
         <div className="nav-inner" style={{ maxWidth: 1200, margin: "0 auto", display: "flex", alignItems: "center", height: 64, gap: 32 }}>
           {/* Logo */}
           <div onClick={() => navigate("/")} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 28 }}>🍽️</span>
+            <MazbootLogo size={36} />
             <span style={{ fontFamily: "'Playfair Display', serif", fontSize: 22, fontWeight: 700, color: "var(--amber)" }}>
               Mazboot
             </span>

@@ -82,3 +82,38 @@ export async function getMonthlyReport(restaurantId, year, month) {
   }
 }
 
+
+export async function listAddonGroups(restaurantId) {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get(`/owner/restaurants/${encodeURIComponent(restaurantId)}/addon-groups`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function createAddonGroup(restaurantId, group) {
+  try {
+    if (USE_MOCK_API) return { ...group, id: `mock-${Date.now()}` };
+    return await api.post(`/owner/restaurants/${encodeURIComponent(restaurantId)}/addon-groups`, group);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function deleteAddonGroup(restaurantId, groupId) {
+  try {
+    if (USE_MOCK_API) return { deleted: true };
+    return await api.del(`/owner/restaurants/${encodeURIComponent(restaurantId)}/addon-groups/${encodeURIComponent(groupId)}`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function uploadImage(dataUrl) {
+  try {
+    if (USE_MOCK_API) return { url: dataUrl };
+    return await api.post("/owner/uploads/image", { dataUrl });
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function updateRestaurant(restaurantId, data) {
+  try {
+    if (USE_MOCK_API) return data;
+    return await api.patch(`/owner/restaurants/${encodeURIComponent(restaurantId)}`, data);
+  } catch (e) { throw toApiError(e); }
+}

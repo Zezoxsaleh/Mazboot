@@ -36,6 +36,11 @@ export class OrderItemDto {
   @IsOptional()
   @IsObject()
   options?: Record<string, unknown>;
+
+  @ApiProperty({ required: false, type: [String], description: 'Selected add-on option ids' })
+  @IsOptional()
+  @IsArray()
+  addonOptionIds?: string[];
 }
 
 export class CreateOrderDto {

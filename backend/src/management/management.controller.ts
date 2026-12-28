@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import { JwtAuthGuard, Roles, RolesGuard } from '../auth/guards';
 import {
+  AddonGroupDto,
   AssignOwnerDto,
   CreateRestaurantDto,
   MenuItemDto,
@@ -12,6 +13,7 @@ import {
   SetRestaurantStatusDto,
   SetUserStatusDto,
   UpdateRestaurantDto,
+  UploadImageDto,
 } from './dto';
 import { ManagementService } from './management.service';
 
@@ -57,6 +59,30 @@ export class ManagementController {
   @Roles('OWNER', 'ADMIN')
   deleteMenuItem(@Req() req: FastifyRequest, @Param('id') id: string, @Param('itemId') itemId: string) {
     return this.management.deleteMenuItem(req.user!, id, itemId);
+  }
+
+  @Get('owner/restaurants/:id/addon-groups')
+  @Roles('OWNER', 'ADMIN')
+  listAddonGroups(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.management.listAddonGroups(req.user!, id);
+  }
+
+  @Post('owner/restaurants/:id/addon-groups')
+  @Roles('OWNER', 'ADMIN')
+  createAddonGroup(@Req() req: FastifyRequest, @Param('id') id: string, @Body() dto: AddonGroupDto) {
+    return this.management.createAddonGroup(req.user!, id, dto);
+  }
+
+  @Delete('owner/restaurants/:id/addon-groups/:groupId')
+  @Roles('OWNER', 'ADMIN')
+  deleteAddonGroup(@Req() req: FastifyRequest, @Param('id') id: string, @Param('groupId') groupId: string) {
+    return this.management.deleteAddonGroup(req.user!, id, groupId);
+  }
+
+  @Post('owner/uploads/image')
+  @Roles('OWNER', 'ADMIN')
+  uploadImage(@Req() req: FastifyRequest, @Body() dto: UploadImageDto) {
+    return this.management.uploadImage(req.user!, dto.dataUrl);
   }
 
   @Post('owner/restaurants/:id/offers')

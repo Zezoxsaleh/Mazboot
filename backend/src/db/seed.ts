@@ -167,6 +167,39 @@ async function main() {
       .onConflictDoNothing();
   }
 
+  // Phase 3 demo: add-on groups on Cairo Grill House koshary + a discount.
+  const { eq } = await import('drizzle-orm');
+  const existingGroups = await db
+    .select()
+    .from(schema.addonGroups)
+    .where(eq(schema.addonGroups.restaurantId, 'rest_1'));
+  if (existingGroups.length === 0) {
+  const [extras] = await db
+    .insert(schema.addonGroups)
+    .values({ restaurantId: 'rest_1', name: 'Extras', isRequired: false, minSelect: 0, maxSelect: 3 })
+    .returning();
+  const [drink] = await db
+    .insert(schema.addonGroups)
+    .values({ restaurantId: 'rest_1', name: 'Drink', isRequired: false, minSelect: 0, maxSelect: 1 })
+    .returning();
+  await db.insert(schema.addonOptions).values([
+    { groupId: extras.id, name: 'Extra onion', priceDeltaMinor: toMinor(5) },
+    { groupId: extras.id, name: 'Extra tomato sauce', priceDeltaMinor: toMinor(7) },
+    { groupId: extras.id, name: 'Extra lentils', priceDeltaMinor: toMinor(10) },
+    { groupId: drink.id, name: 'Pepsi', priceDeltaMinor: toMinor(15) },
+    { groupId: drink.id, name: 'Cola', priceDeltaMinor: toMinor(15) },
+    { groupId: drink.id, name: 'No drink', priceDeltaMinor: 0 },
+  ]);
+  await db.insert(schema.menuItemAddonGroups).values([
+    { menuItemId: 'item_101', groupId: extras.id },
+    { menuItemId: 'item_101', groupId: drink.id },
+  ]).onConflictDoNothing();
+  }
+  await db
+    .update(schema.menuItems)
+    .set({ discountPercent: 20 })
+    .where(eq(schema.menuItems.id, 'item_104'));
+
   await pool.end();
   console.log('Seed complete: 4 demo users, 4 restaurants, 24 menu items, 12 offers, 3 promo codes.');
   console.log('Demo login (all roles, local only): password123');
