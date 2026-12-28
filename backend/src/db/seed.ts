@@ -200,6 +200,12 @@ async function main() {
     .set({ discountPercent: 20 })
     .where(eq(schema.menuItems.id, 'item_104'));
 
+  await db.insert(schema.subscriptionPlans).values([
+    { id: 'free', name: 'Free', priceMinor: 0, periodDays: 30, maxMenuItems: 20, maxRestaurantRiders: 2, promoted: false, sortOrder: 1, description: 'Start selling: up to 20 menu items and 2 of your own riders.' },
+    { id: 'pro', name: 'Pro', priceMinor: toMinor(299), periodDays: 30, maxMenuItems: 100, maxRestaurantRiders: 10, promoted: true, sortOrder: 2, description: 'Promoted placement on the home page, up to 100 items and 10 riders.' },
+    { id: 'premium', name: 'Premium', priceMinor: toMinor(599), periodDays: 30, maxMenuItems: null, maxRestaurantRiders: null, promoted: true, sortOrder: 3, description: 'Top promoted placement, unlimited menu items and riders.' },
+  ]).onConflictDoNothing();
+
   await pool.end();
   console.log('Seed complete: 4 demo users, 4 restaurants, 24 menu items, 12 offers, 3 promo codes.');
   console.log('Demo login (all roles, local only): password123');

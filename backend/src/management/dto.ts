@@ -98,3 +98,11 @@ export class AddonGroupDto {
 export class UploadImageDto {
   @ApiProperty({ description: 'data:image/png;base64,... (max ~2MB)' }) @IsString() dataUrl!: string;
 }
+
+export class SubscribeDto {
+  @ApiProperty({ example: 'pro' }) @IsString() planId!: string;
+}
+
+export class AssignRiderDto {
+  @ApiProperty({ example: 'rider@mazboot.local' }) @IsString() email!: string;
+}

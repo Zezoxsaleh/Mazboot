@@ -427,6 +427,13 @@ export default function Home() {
             }}>
               <img src={resolveImage(r.image)} alt={r.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
               {r.logo && <img src={resolveImage(r.logo)} alt="" style={{ position: "absolute", left: 12, bottom: 12, width: 44, height: 44, borderRadius: 12, objectFit: "cover", border: "2px solid rgba(255,255,255,0.85)" }} />}
+              {r.isPromoted && (
+                <span style={{
+                  position: "absolute", top: 12, right: 12,
+                  background: "#171512", color: "var(--amber)", border: "1px solid var(--amber)",
+                  borderRadius: 6, padding: "3px 10px", fontSize: 11, fontWeight: 700,
+                }}>⭐ Promoted</span>
+              )}
               {r.badge && (
                 <span style={{
                   position: "absolute", top: 12, left: 12,

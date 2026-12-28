@@ -1,8 +1,8 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import { toEgp } from '../common/money';
 import { DB, type Db } from '../db/db.module';
-import { addonGroups, addonOptions, menuItemAddonGroups, menuItemRatings, menuItems, offers, orderItems, orders, restaurants, reviews, users } from '../db/schema';
+import { addonGroups, addonOptions, menuItemAddonGroups, menuItemRatings, menuItems, offers, orderItems, orders, restaurantSubscriptions, restaurants, reviews, subscriptionPlans, users } from '../db/schema';
 
 type RestaurantRow = typeof restaurants.$inferSelect;
 type MenuItemRow = typeof menuItems.$inferSelect;
@@ -27,6 +27,7 @@ export function toRestaurantDto(
   items: MenuItemRow[],
   offerRows: OfferRow[],
   addonsByItem: Map<string, AddonGroupDto[]> = new Map(),
+  isPromoted = false,
 ) {
   return {
     id: r.id,
@@ -46,6 +47,7 @@ export function toRestaurantDto(
     coverColor: r.coverColor,
     isOpen: r.isOpen,
     badge: r.badge,
+    isPromoted,
     description: r.description,
     items: items.map((item) => ({
       id: item.id,
@@ -93,14 +95,30 @@ export class RestaurantsService {
         .orderBy(asc(offers.createdAt)),
     ]);
     const addonsByItem = await this.addonsForItems(items.map((i) => i.id));
-    return rows.map((r) =>
-      toRestaurantDto(
-        r,
-        items.filter((i) => ids.includes(i.restaurantId) && i.restaurantId === r.id),
-        offerRows.filter((o) => o.restaurantId === r.id),
-        addonsByItem,
-      ),
-    );
+    const promotedRows = await this.db
+      .select({ restaurantId: restaurantSubscriptions.restaurantId })
+      .from(restaurantSubscriptions)
+      .innerJoin(subscriptionPlans, eq(restaurantSubscriptions.planId, subscriptionPlans.id))
+      .where(
+        and(
+          eq(restaurantSubscriptions.status, 'ACTIVE'),
+          gt(restaurantSubscriptions.expiresAt, new Date()),
+          eq(subscriptionPlans.promoted, true),
+          inArray(restaurantSubscriptions.restaurantId, ids),
+        ),
+      );
+    const promoted = new Set(promotedRows.map((r) => r.restaurantId));
+    return rows
+      .map((r) =>
+        toRestaurantDto(
+          r,
+          items.filter((i) => ids.includes(i.restaurantId) && i.restaurantId === r.id),
+          offerRows.filter((o) => o.restaurantId === r.id),
+          addonsByItem,
+          promoted.has(r.id),
+        ),
+      )
+      .sort((a, b) => Number(b.isPromoted) - Number(a.isPromoted));
   }
 
   async addonsForItems(itemIds: string[]) {

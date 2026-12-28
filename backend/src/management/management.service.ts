@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, avg, count, desc, eq, gte, inArray, lt, sql, sum } from 'drizzle-orm';
+import { and, avg, count, desc, eq, gt, gte, inArray, lt, sql, sum } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
@@ -25,8 +25,11 @@ import {
   orderItems,
   orders,
   ratings,
+  restaurantSubscriptions,
   restaurants,
+  riderProfiles,
   reviews,
+  subscriptionPlans,
   users,
 } from '../db/schema';
 import {
@@ -149,6 +152,18 @@ export class ManagementService {
 
   async addMenuItem(user: AuthenticatedUser, restaurantId: string, dto: MenuItemDto) {
     await this.ownedRestaurant(user, restaurantId);
+    const plan = await this.currentPlan(restaurantId);
+    if (plan.maxMenuItems !== null) {
+      const [row] = await this.db
+        .select({ n: count() })
+        .from(menuItems)
+        .where(eq(menuItems.restaurantId, restaurantId));
+      if (row.n >= plan.maxMenuItems) {
+        throw new ForbiddenException(
+          `Your ${plan.name} plan allows ${plan.maxMenuItems} menu items — upgrade to add more`,
+        );
+      }
+    }
     const [item] = await this.db
       .insert(menuItems)
       .values({
@@ -382,6 +397,330 @@ export class ManagementService {
   }
 
   // ---------- owner: monthly report (SQL aggregates, not client math) ----------
+
+  // ---------- growth: subscriptions, riders, reports, insights ----------
+
+  private planDto(plan: typeof subscriptionPlans.$inferSelect) {
+    return {
+      id: plan.id,
+      name: plan.name,
+      price: toEgp(plan.priceMinor),
+      periodDays: plan.periodDays,
+      maxMenuItems: plan.maxMenuItems,
+      maxRestaurantRiders: plan.maxRestaurantRiders,
+      promoted: plan.promoted,
+      description: plan.description,
+    };
+  }
+
+  async listPlans() {
+    const rows = await this.db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.isActive, true))
+      .orderBy(subscriptionPlans.sortOrder);
+    return rows.map((p) => this.planDto(p));
+  }
+
+  /** Active subscription plan, or the Free plan when none/expired. */
+  async currentPlan(restaurantId: string) {
+    const [sub] = await this.db
+      .select({ sub: restaurantSubscriptions, plan: subscriptionPlans })
+      .from(restaurantSubscriptions)
+      .innerJoin(subscriptionPlans, eq(restaurantSubscriptions.planId, subscriptionPlans.id))
+      .where(
+        and(
+          eq(restaurantSubscriptions.restaurantId, restaurantId),
+          eq(restaurantSubscriptions.status, 'ACTIVE'),
+          gt(restaurantSubscriptions.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(restaurantSubscriptions.startsAt))
+      .limit(1);
+    if (sub) return sub.plan;
+    const [free] = await this.db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.id, 'free'))
+      .limit(1);
+    return free ?? {
+      id: 'free', name: 'Free', priceMinor: 0, periodDays: 30,
+      maxMenuItems: 20, maxRestaurantRiders: 2, promoted: false,
+      description: '', isActive: true, sortOrder: 0,
+    };
+  }
+
+  async subscription(user: AuthenticatedUser, restaurantId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    const [sub] = await this.db
+      .select({ sub: restaurantSubscriptions, plan: subscriptionPlans })
+      .from(restaurantSubscriptions)
+      .innerJoin(subscriptionPlans, eq(restaurantSubscriptions.planId, subscriptionPlans.id))
+      .where(eq(restaurantSubscriptions.restaurantId, restaurantId))
+      .orderBy(desc(restaurantSubscriptions.startsAt))
+      .limit(1);
+    const plan = await this.currentPlan(restaurantId);
+    return {
+      plan: this.planDto(plan),
+      subscription: sub
+        ? {
+            id: sub.sub.id,
+            planId: sub.sub.planId,
+            status:
+              sub.sub.status === 'ACTIVE' && sub.sub.expiresAt <= new Date()
+                ? 'expired'
+                : sub.sub.status.toLowerCase(),
+            price: toEgp(sub.sub.priceMinor),
+            startsAt: sub.sub.startsAt.toISOString(),
+            expiresAt: sub.sub.expiresAt.toISOString(),
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Subscribe for one period. Billing collection (Paymob) is recorded as the
+   * plan price; until merchant billing is live this activates immediately and
+   * the amount is owed/recorded — it never pretends a charge happened.
+   */
+  async subscribe(user: AuthenticatedUser, restaurantId: string, planId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    const [plan] = await this.db
+      .select()
+      .from(subscriptionPlans)
+      .where(and(eq(subscriptionPlans.id, planId), eq(subscriptionPlans.isActive, true)))
+      .limit(1);
+    if (!plan) throw new NotFoundException('Plan not found');
+    await this.db
+      .update(restaurantSubscriptions)
+      .set({ status: 'CANCELLED', cancelledAt: new Date() })
+      .where(
+        and(
+          eq(restaurantSubscriptions.restaurantId, restaurantId),
+          eq(restaurantSubscriptions.status, 'ACTIVE'),
+        ),
+      );
+    const expiresAt = new Date(Date.now() + plan.periodDays * 24 * 3600 * 1000);
+    const [sub] = await this.db
+      .insert(restaurantSubscriptions)
+      .values({
+        restaurantId,
+        planId: plan.id,
+        status: 'ACTIVE',
+        priceMinor: plan.priceMinor,
+        expiresAt,
+      })
+      .returning();
+    return {
+      plan: this.planDto(plan),
+      subscription: {
+        id: sub.id,
+        planId: plan.id,
+        status: 'active',
+        price: toEgp(sub.priceMinor),
+        startsAt: sub.startsAt.toISOString(),
+        expiresAt: sub.expiresAt.toISOString(),
+      },
+    };
+  }
+
+  async cancelSubscription(user: AuthenticatedUser, restaurantId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    await this.db
+      .update(restaurantSubscriptions)
+      .set({ status: 'CANCELLED', cancelledAt: new Date() })
+      .where(
+        and(
+          eq(restaurantSubscriptions.restaurantId, restaurantId),
+          eq(restaurantSubscriptions.status, 'ACTIVE'),
+        ),
+      );
+    return this.subscription(user, restaurantId);
+  }
+
+  async listRestaurantRiders(user: AuthenticatedUser, restaurantId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    const rows = await this.db
+      .select({ profile: riderProfiles, fullName: users.fullName, email: users.email })
+      .from(riderProfiles)
+      .innerJoin(users, eq(riderProfiles.userId, users.id))
+      .where(
+        and(eq(riderProfiles.fleetType, 'RESTAURANT'), eq(riderProfiles.restaurantId, restaurantId)),
+      );
+    const plan = await this.currentPlan(restaurantId);
+    return {
+      limit: plan.maxRestaurantRiders,
+      riders: rows.map((r) => ({
+        userId: r.profile.userId,
+        name: r.fullName,
+        email: r.email,
+        isAvailable: r.profile.isAvailable,
+      })),
+    };
+  }
+
+  async assignRestaurantRider(user: AuthenticatedUser, restaurantId: string, email: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    const [rider] = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
+    if (!rider || rider.role !== 'RIDER') throw new NotFoundException('Rider account not found');
+    if (rider.status !== 'ACTIVE') throw new ForbiddenException('Rider account is not approved yet');
+    const plan = await this.currentPlan(restaurantId);
+    const existing = await this.listRestaurantRiders(user, restaurantId);
+    const already = existing.riders.some((r) => r.userId === rider.id);
+    if (!already && plan.maxRestaurantRiders !== null && existing.riders.length >= plan.maxRestaurantRiders) {
+      throw new ForbiddenException(
+        `Your ${plan.name} plan allows ${plan.maxRestaurantRiders} restaurant riders — upgrade to add more`,
+      );
+    }
+    await this.db
+      .insert(riderProfiles)
+      .values({ userId: rider.id, fleetType: 'RESTAURANT', restaurantId })
+      .onConflictDoUpdate({
+        target: riderProfiles.userId,
+        set: { fleetType: 'RESTAURANT', restaurantId },
+      });
+    return this.listRestaurantRiders(user, restaurantId);
+  }
+
+  async removeRestaurantRider(user: AuthenticatedUser, restaurantId: string, riderUserId: string) {
+    await this.ownedRestaurant(user, restaurantId);
+    await this.db
+      .update(riderProfiles)
+      .set({ fleetType: 'PLATFORM', restaurantId: null })
+      .where(
+        and(
+          eq(riderProfiles.userId, riderUserId),
+          eq(riderProfiles.fleetType, 'RESTAURANT'),
+          eq(riderProfiles.restaurantId, restaurantId),
+        ),
+      );
+    return this.listRestaurantRiders(user, restaurantId);
+  }
+
+  /** Sales summary for the last N days, from real orders only. */
+  async salesSummary(user: AuthenticatedUser, restaurantId: string, days = 30) {
+    await this.ownedRestaurant(user, restaurantId);
+    const from = new Date(Date.now() - days * 24 * 3600 * 1000);
+    const inPeriod = and(eq(orders.restaurantId, restaurantId), gte(orders.placedAt, from));
+    const rows = await this.db.select().from(orders).where(inPeriod);
+    const live = rows.filter((o) => o.status !== 'CANCELLED');
+    const delivered = rows.filter((o) => o.status === 'DELIVERED');
+    const cancelled = rows.filter((o) => o.status === 'CANCELLED');
+    const revenueMinor = live.reduce((s, o) => s + o.totalMinor, 0);
+    // Platform delivery cost the restaurant bears: 25 EGP per non-own-rider order.
+    const restaurant = await this.ownedRestaurant(user, restaurantId);
+    const platformOrders = restaurant.deliveryMode === 'OWN' ? 0 : live.length;
+    const topItems = await this.db
+      .select({
+        name: orderItems.nameSnapshot,
+        quantity: sum(orderItems.quantity),
+        revenueMinor: sum(sql`${orderItems.unitPriceMinor} * ${orderItems.quantity}`),
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(and(inPeriod, sql`${orders.status} <> 'CANCELLED'`))
+      .groupBy(orderItems.nameSnapshot)
+      .orderBy(desc(sum(orderItems.quantity)))
+      .limit(5);
+    const byHour = new Array(24).fill(0) as number[];
+    for (const o of live) byHour[o.placedAt.getHours()] += 1;
+    const peakHour = byHour.indexOf(Math.max(...byHour));
+    const customers = new Set(live.map((o) => o.customerId));
+    return {
+      days,
+      totalOrders: rows.length,
+      deliveredOrders: delivered.length,
+      cancelledOrders: cancelled.length,
+      cancellationRate: rows.length ? Math.round((cancelled.length / rows.length) * 100) : 0,
+      revenue: toEgp(revenueMinor),
+      averageOrder: live.length ? toEgp(Math.round(revenueMinor / live.length)) : 0,
+      uniqueCustomers: customers.size,
+      repeatCustomers: live.length - customers.size,
+      platformDeliveryCost: platformOrders * 25,
+      peakHour: live.length ? peakHour : null,
+      peakHourOrders: live.length ? byHour[peakHour] : 0,
+      topItems: topItems.map((t) => ({
+        name: t.name,
+        quantity: Number(t.quantity ?? 0),
+        revenue: toEgp(Number(t.revenueMinor ?? 0)),
+      })),
+    };
+  }
+
+  /**
+   * Data-based suggestions: transparent rules over the restaurant's real
+   * sales/ratings, each carrying the evidence numbers behind it.
+   */
+  async insights(user: AuthenticatedUser, restaurantId: string) {
+    const summary = await this.salesSummary(user, restaurantId, 30);
+    const items = await this.db
+      .select()
+      .from(menuItems)
+      .where(eq(menuItems.restaurantId, restaurantId));
+    const suggestions: { title: string; detail: string; evidence: string }[] = [];
+
+    if (summary.totalOrders === 0) {
+      suggestions.push({
+        title: 'No orders yet in the last 30 days',
+        detail: 'Add a combo offer and a discount on a signature item, then consider a Pro subscription for promoted placement.',
+        evidence: '0 orders in 30 days',
+      });
+    }
+    if (summary.cancellationRate >= 15) {
+      suggestions.push({
+        title: 'Cancellations are high',
+        detail: 'Check preparation times and item availability — customers cancel when orders stall.',
+        evidence: `${summary.cancellationRate}% of orders cancelled (${summary.cancelledOrders}/${summary.totalOrders})`,
+      });
+    }
+    if (summary.peakHour !== null && summary.peakHourOrders >= 3) {
+      suggestions.push({
+        title: `Peak demand around ${summary.peakHour}:00`,
+        detail: 'Make sure your riders are available and the kitchen is staffed before this hour.',
+        evidence: `${summary.peakHourOrders} orders placed in that hour over 30 days`,
+      });
+    }
+    const top = summary.topItems[0];
+    if (top) {
+      suggestions.push({
+        title: `"${top.name}" is your best seller`,
+        detail: 'Feature it in a combo offer and protect its quality — it drives your revenue.',
+        evidence: `${top.quantity} sold, ${top.revenue} EGP in 30 days`,
+      });
+    }
+    const poorlyRated = items.filter((i) => i.ratingCount >= 3 && i.ratingAverage < 3.5);
+    for (const item of poorlyRated.slice(0, 2)) {
+      suggestions.push({
+        title: `"${item.name}" ratings need attention`,
+        detail: 'Verified buyers rate it low — review the recipe/portion or reprice it.',
+        evidence: `${item.ratingAverage}★ from ${item.ratingCount} verified ratings`,
+      });
+    }
+    const noDiscount = items.filter((i) => i.discountPercent === 0 && i.isAvailable);
+    if (summary.totalOrders > 0 && noDiscount.length === items.length && items.length > 0) {
+      suggestions.push({
+        title: 'No item discounts running',
+        detail: 'A 10–20% discount on one popular item usually lifts order volume; set it from the Menu tab.',
+        evidence: `0 of ${items.length} items discounted`,
+      });
+    }
+    if (summary.repeatCustomers > 0) {
+      suggestions.push({
+        title: 'You have repeat customers',
+        detail: 'A site promo code for returning customers can turn repeats into a habit.',
+        evidence: `${summary.repeatCustomers} repeat orders from ${summary.uniqueCustomers} customers`,
+      });
+    }
+    const plan = await this.currentPlan(restaurantId);
+    if (!plan.promoted && summary.totalOrders > 0) {
+      suggestions.push({
+        title: 'You are not promoted on the home page',
+        detail: 'Pro/Premium plans place your restaurant first with a promoted badge.',
+        evidence: `Current plan: ${plan.name}`,
+      });
+    }
+    return { summary, suggestions };
+  }
 
   async monthlyReport(user: AuthenticatedUser, restaurantId: string, year: number, month: number) {
     await this.ownedRestaurant(user, restaurantId);

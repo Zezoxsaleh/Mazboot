@@ -560,3 +560,34 @@ export const menuItemAddonGroups = pgTable('menu_item_addon_groups', {
   menuItemId: text('menu_item_id').notNull().references(() => menuItems.id, { onDelete: 'cascade' }),
   groupId: uuid('group_id').notNull().references(() => addonGroups.id, { onDelete: 'cascade' }),
 }, (t) => [primaryKey({ columns: [t.menuItemId, t.groupId] })]);
+
+export const subscriptionStatusEnum = pgEnum('subscription_status', ['ACTIVE', 'EXPIRED', 'CANCELLED']);
+
+export const subscriptionPlans = pgTable('subscription_plans', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  priceMinor: integer('price_minor').notNull().default(0),
+  periodDays: integer('period_days').notNull().default(30),
+  maxMenuItems: integer('max_menu_items'), // null = unlimited
+  maxRestaurantRiders: integer('max_restaurant_riders'), // null = unlimited
+  promoted: boolean('promoted').notNull().default(false),
+  description: text('description').default('').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const restaurantSubscriptions = pgTable(
+  'restaurant_subscriptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    restaurantId: text('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+    planId: text('plan_id').notNull().references(() => subscriptionPlans.id),
+    status: subscriptionStatusEnum('status').notNull().default('ACTIVE'),
+    priceMinor: integer('price_minor').notNull().default(0),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('restaurant_subscriptions_restaurant_idx').on(t.restaurantId, t.status)],
+);

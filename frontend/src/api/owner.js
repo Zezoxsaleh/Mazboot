@@ -117,3 +117,59 @@ export async function updateRestaurant(restaurantId, data) {
     return await api.patch(`/owner/restaurants/${encodeURIComponent(restaurantId)}`, data);
   } catch (e) { throw toApiError(e); }
 }
+
+export async function listPlans() {
+  try {
+    if (USE_MOCK_API) return [];
+    return await api.get("/subscription-plans");
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function getSubscription(restaurantId) {
+  try {
+    if (USE_MOCK_API) return null;
+    return await api.get(`/owner/restaurants/${encodeURIComponent(restaurantId)}/subscription`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function subscribe(restaurantId, planId) {
+  try {
+    if (USE_MOCK_API) return null;
+    return await api.post(`/owner/restaurants/${encodeURIComponent(restaurantId)}/subscription`, { planId });
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function cancelSubscription(restaurantId) {
+  try {
+    if (USE_MOCK_API) return null;
+    return await api.del(`/owner/restaurants/${encodeURIComponent(restaurantId)}/subscription`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function listRestaurantRiders(restaurantId) {
+  try {
+    if (USE_MOCK_API) return { limit: null, riders: [] };
+    return await api.get(`/owner/restaurants/${encodeURIComponent(restaurantId)}/riders`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function assignRestaurantRider(restaurantId, email) {
+  try {
+    if (USE_MOCK_API) return { limit: null, riders: [] };
+    return await api.post(`/owner/restaurants/${encodeURIComponent(restaurantId)}/riders`, { email });
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function removeRestaurantRider(restaurantId, riderUserId) {
+  try {
+    if (USE_MOCK_API) return { limit: null, riders: [] };
+    return await api.del(`/owner/restaurants/${encodeURIComponent(restaurantId)}/riders/${encodeURIComponent(riderUserId)}`);
+  } catch (e) { throw toApiError(e); }
+}
+
+export async function getInsights(restaurantId) {
+  try {
+    if (USE_MOCK_API) return null;
+    return await api.get(`/owner/restaurants/${encodeURIComponent(restaurantId)}/insights`);
+  } catch (e) { throw toApiError(e); }
+}

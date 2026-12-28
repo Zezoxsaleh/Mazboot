@@ -2,7 +2,7 @@ import { useApp } from '../context/AppContext'
 import { useState, useEffect } from 'react'
 import { getAllOrders, updateOrderStatus } from '../api/orders'
 import { fetchRestaurants } from '../api/restaurants'
-import { addMenuItem, updateMenuItem, deleteMenuItem, createOffer, updateOffer, deleteOffer, getMonthlyReport, listAddonGroups, createAddonGroup, deleteAddonGroup, uploadImage, updateRestaurant } from '../api/owner'
+import { addMenuItem, updateMenuItem, deleteMenuItem, createOffer, updateOffer, deleteOffer, getMonthlyReport, listAddonGroups, createAddonGroup, deleteAddonGroup, uploadImage, updateRestaurant, listPlans, getSubscription, subscribe, cancelSubscription, listRestaurantRiders, assignRestaurantRider, removeRestaurantRider, getInsights } from '../api/owner'
 import { resolveImage } from '../api/config'
 import  Btn  from '../components/Button'
 import  Badge  from '../components/Badge'
@@ -27,6 +27,11 @@ export default function Owner() {
   const [addonGroups, setAddonGroups] = useState([]);
   const [groupForm, setGroupForm] = useState({ name: '', isRequired: false, minSelect: 0, maxSelect: 1, options: '' });
   const [identity, setIdentity] = useState(null);
+  const [plans, setPlans] = useState([]);
+  const [subscription, setSubscription] = useState(null);
+  const [restaurantRiders, setRestaurantRiders] = useState({ limit: null, riders: [] });
+  const [riderEmail, setRiderEmail] = useState('');
+  const [insights, setInsights] = useState(null);
 
   // Orders state
   const [allOrders, setAllOrders] = useState([]);
@@ -71,6 +76,10 @@ export default function Owner() {
       loadOrders();
       loadOffers();
       listAddonGroups(selectedRestaurant.id).then(setAddonGroups).catch(() => setAddonGroups([]));
+      listPlans().then(setPlans).catch(() => setPlans([]));
+      getSubscription(selectedRestaurant.id).then(setSubscription).catch(() => setSubscription(null));
+      listRestaurantRiders(selectedRestaurant.id).then(setRestaurantRiders).catch(() => {});
+      getInsights(selectedRestaurant.id).then(setInsights).catch(() => setInsights(null));
       setIdentity({
         name: selectedRestaurant.name ?? '',
         description: selectedRestaurant.description ?? '',
@@ -333,6 +342,7 @@ export default function Owner() {
     { id: 'orders', label: 'Order Management', icon: '📦' },
     { id: 'offers', label: 'Special Offers', icon: '🎉' },
     { id: 'builder', label: 'Builder & Identity', icon: '🛠️' },
+    { id: 'growth', label: 'Subscription & Riders', icon: '🚀' },
     { id: 'reports', label: 'Reports', icon: '📈' }
   ];
 
@@ -498,8 +508,44 @@ export default function Owner() {
         />
       )}
 
+      {activeTab === 'growth' && (
+        <GrowthTab
+          plans={plans}
+          subscription={subscription}
+          restaurantRiders={restaurantRiders}
+          riderEmail={riderEmail}
+          setRiderEmail={setRiderEmail}
+          onSubscribe={async (planId) => {
+            try {
+              setSubscription(await subscribe(selectedRestaurant.id, planId));
+              setRestaurantRiders(await listRestaurantRiders(selectedRestaurant.id));
+              showToast('Subscription updated', 'success');
+            } catch (error) { showToast(error.message, 'error'); }
+          }}
+          onCancel={async () => {
+            try {
+              setSubscription(await cancelSubscription(selectedRestaurant.id));
+              showToast('Subscription cancelled', 'success');
+            } catch (error) { showToast(error.message, 'error'); }
+          }}
+          onAssignRider={async () => {
+            try {
+              setRestaurantRiders(await assignRestaurantRider(selectedRestaurant.id, riderEmail.trim()));
+              setRiderEmail('');
+              showToast('Rider added to your fleet', 'success');
+            } catch (error) { showToast(error.message, 'error'); }
+          }}
+          onRemoveRider={async (userId) => {
+            try {
+              setRestaurantRiders(await removeRestaurantRider(selectedRestaurant.id, userId));
+            } catch (error) { showToast(error.message, 'error'); }
+          }}
+        />
+      )}
+
       {activeTab === 'reports' && (
         <ReportsTab
+          insights={insights}
           report={report}
           reportMonth={reportMonth}
           setReportMonth={setReportMonth}
@@ -1012,7 +1058,7 @@ function OffersTab({
 }
 
 // Reports Tab Component
-function ReportsTab({ report, reportMonth, setReportMonth, reportYear, setReportYear, generateReport }) {
+function ReportsTab({ report, reportMonth, setReportMonth, reportYear, setReportYear, generateReport, insights }) {
   const months = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
@@ -1023,6 +1069,42 @@ function ReportsTab({ report, reportMonth, setReportMonth, reportYear, setReport
       <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: 24, marginBottom: 24 }}>
         Monthly Reports
       </h2>
+
+      {insights && (
+        <div style={{ background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: 20, marginBottom: 24 }}>
+          <h3 style={{ marginBottom: 12 }}>Last {insights.summary.days} days</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 16 }}>
+            {[
+              ['Revenue', `${insights.summary.revenue} EGP`],
+              ['Orders', insights.summary.totalOrders],
+              ['Delivered', insights.summary.deliveredOrders],
+              ['Cancelled', `${insights.summary.cancelledOrders} (${insights.summary.cancellationRate}%)`],
+              ['Avg order', `${insights.summary.averageOrder} EGP`],
+              ['Customers', insights.summary.uniqueCustomers],
+              ['Delivery cost borne', `${insights.summary.platformDeliveryCost} EGP`],
+              ['Peak hour', insights.summary.peakHour !== null ? `${insights.summary.peakHour}:00` : '—'],
+            ].map(([label, value]) => (
+              <div key={label} style={{ background: "var(--bg3)", borderRadius: 10, padding: "12px 14px" }}>
+                <div style={{ fontSize: 18, fontWeight: 700, color: "var(--amber)" }}>{value}</div>
+                <div style={{ fontSize: 12, color: "var(--text2)" }}>{label}</div>
+              </div>
+            ))}
+          </div>
+          {insights.summary.topItems.length > 0 && (
+            <p style={{ fontSize: 13, color: "var(--text2)", marginBottom: 16 }}>
+              Top items: {insights.summary.topItems.map(t => `${t.name} ×${t.quantity}`).join(' · ')}
+            </p>
+          )}
+          <h4 style={{ marginBottom: 10 }}>💡 Suggestions from your sales data</h4>
+          {insights.suggestions.map((sug, i) => (
+            <div key={i} style={{ padding: "10px 0", borderBottom: "1px solid var(--border)" }}>
+              <strong>{sug.title}</strong>
+              <div style={{ fontSize: 13, color: "var(--text2)" }}>{sug.detail}</div>
+              <div style={{ fontSize: 12, color: "var(--text3)" }}>Evidence: {sug.evidence}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Report Controls */}
       <div style={{
